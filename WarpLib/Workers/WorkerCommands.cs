@@ -113,11 +113,18 @@ namespace Warp.Workers
         /// <see cref="PickSelection"/>) and writes their rows to <paramref name="extractedStarPath"/> in the stack's order.
         /// <paramref name="maxPower"/> = <see cref="double.MaxValue"/> leaves power unbounded.
         /// </summary>
+        /// <param name="coordinateMicrographPath">The micrograph the picks were made on. When given, the worker converts
+        /// them to Å along each axis by that micrograph's size relative to the movie's average, which is exact for a
+        /// denoised micrograph whose sides were rounded (see MovieDenoising.DenoisedPixelSize); workers that predate it,
+        /// and calls without it, use <paramref name="coordinatePixelSize"/> for both axes.</param>
         public static NamedSerializableObject MovieExportParticlesFromStar(string moviePath, ProcessingOptionsParticleExport options,
             string coordinateStarPath, float coordinatePixelSize, double minCorrelation, double maxCorrelation, double minPower, double maxPower,
-            string extractedStarPath) =>
-            new(WorkerCommandNames.MovieExportParticlesFromStar, moviePath, options, coordinateStarPath, coordinatePixelSize,
-                minCorrelation, maxCorrelation, minPower, maxPower, extractedStarPath);
+            string extractedStarPath, string coordinateMicrographPath = null) =>
+            string.IsNullOrEmpty(coordinateMicrographPath)
+                ? new(WorkerCommandNames.MovieExportParticlesFromStar, moviePath, options, coordinateStarPath, coordinatePixelSize,
+                      minCorrelation, maxCorrelation, minPower, maxPower, extractedStarPath)
+                : new(WorkerCommandNames.MovieExportParticlesFromStar, moviePath, options, coordinateStarPath, coordinatePixelSize,
+                      minCorrelation, maxCorrelation, minPower, maxPower, extractedStarPath, coordinateMicrographPath);
 
         // --- Tilt series ---
 

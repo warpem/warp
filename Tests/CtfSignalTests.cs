@@ -95,12 +95,74 @@ public class CtfSignalTests
         return candidates[Array.IndexOf(values, values.Max())];
     }
 
-    [Fact]
-    public void TooNarrowADefocusRangeLeavesTooFewDecoys()
+    /// <summary>The defocus and astigmatism within [zMin, zMax] that match the spectrum best, as a fit chooses them.</summary>
+    static (double Defocus, double X, double Y) SearchFit(CtfSpectrumFit.Sample[] samples, double zMin, double zMax)
     {
-        var samples = Spectrum(1.9, 0, 0, .05, 1);
-        Assert.True(double.IsNaN(CtfSignal.Score(samples, Fit(1.9, 0, 0), 1.6, 2.2)));
-        Assert.False(double.IsNaN(CtfSignal.Score(samples, Fit(1.9, 0, 0), 1, 2.8)));
+        var spectrum = CtfSignal.Spectrum.Create(samples, Fit(1, 0, 0));
+        var steps = new[] { -.45, -.27, -.09, .09, .27, .45 };
+        var best = Best(spectrum, (from i in Enumerable.Range(0, (int)Math.Round((zMax - zMin) / .005) + 1) from x in steps from y in steps select (zMin + i * .005, x, y)).ToArray());
+        for (int round = 0; round < 3; round++)
+        {
+            var b = best;
+            best = Best(spectrum, (from d in Enumerable.Range(-8, 17) from x in Enumerable.Range(-5, 11) from y in Enumerable.Range(-5, 11)
+                select (Math.Clamp(b.Defocus + d * .0005, zMin, zMax), Math.Clamp(b.X + x * .02, -.5, .5), Math.Clamp(b.Y + y * .02, -.5, .5))).ToArray());
+        }
+        return best;
+    }
+
+    [Theory]
+    [InlineData(1.9, 1.6, 2.2, 1)]
+    [InlineData(2.2, 2, 2.4, 1)]
+    [InlineData(1.2, .8, 1.6, 1)]
+    [InlineData(1.2, .8, 1.6, 17)]
+    [InlineData(2.2, 1.9, 2.2, 1)]
+    public void AFitInANarrowDefocusRangeScoresItsThonRings(double defocus, double zMin, double zMax, int seed)
+    {
+        // Too narrow for enough decoys beyond the fit's exclusion, these ranges scored NaN; with decoys only from just
+        // beyond it, which share some of the fit's rings, fits off the true defocus by up to 0.1 µm scored below the threshold.
+        var samples = Spectrum(defocus, .03, -.02, .15, seed);
+        var best = SearchFit(samples, zMin, zMax);
+        double score = CtfSignal.Score(samples, Fit(best.Defocus, best.X, best.Y), zMin, zMax);
+        Assert.True(score > CtfSignal.DefaultThreshold, $"fit {best}: score {score}");
+    }
+
+    [Theory]
+    [InlineData(1.6, 2.2)]
+    [InlineData(.8, 1.6)]
+    [InlineData(1, 1.5)]
+    public void AFitToNoiseInANarrowDefocusRangeScoresBelowTheThreshold(double zMin, double zMax)
+    {
+        foreach (int seed in new[] { 1, 2, 3 })
+        {
+            var samples = Spectrum(1.9, 0, 0, 0, seed);
+            var best = SearchFit(samples, zMin, zMax);
+            double score = CtfSignal.Score(samples, Fit(best.Defocus, best.X, best.Y), zMin, zMax);
+            Assert.True(score < CtfSignal.DefaultThreshold - 1, $"seed {seed}: score {score}");
+        }
+    }
+
+    [Fact]
+    public void OnlyRangesThatLeaveSomeFitTooFewDecoysExtendThem()
+    {
+        Assert.False(CtfSignal.ExtendsDecoys(ZMin, ZMax));
+        Assert.False(CtfSignal.ExtendsDecoys(1, 2.8));
+        Assert.False(CtfSignal.ExtendsDecoys(1, 1.97));
+        Assert.True(CtfSignal.ExtendsDecoys(1, 1.95));
+        Assert.True(CtfSignal.ExtendsDecoys(1.6, 2.2));
+        Assert.False(CtfSignal.ExtendsDecoys(2, 2));
+        // Every other range leaves enough decoys around any fit within it, and so scores exactly as it did before
+        // decoys could come from beyond the range: the decoys, as Score lays them out, counted around fits all over it.
+        foreach (double zMin in new[] { .3, 1, 1.6, 3.3 })
+            for (double width = .3; width <= 2.5; width += .005)
+            {
+                double zMax = zMin + width;
+                if (CtfSignal.ExtendsDecoys(zMin, zMax)) continue;
+                int steps = Math.Max(60, (int)Math.Ceiling(width / .03));
+                var grid = Enumerable.Range(0, steps + 1).Select(i => zMin + (zMax - zMin) * i / steps).ToArray();
+                var fits = Enumerable.Range(0, 1001).Select(i => zMin + (zMax - zMin) * i / 1000).Concat(grid.Select(d => d + .25)).Concat(grid.Select(d => d - .25));
+                foreach (double fit in fits)
+                    Assert.True(grid.Count(d => Math.Abs(d - fit) > .25) >= 30, $"{zMin}–{zMax}, fit {fit}");
+            }
     }
 
     [Fact]

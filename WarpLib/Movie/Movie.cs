@@ -886,8 +886,23 @@ namespace Warp
 
         #region Load/save meta
 
+        /// <summary>
+        /// Why the last LoadMeta could not read an existing XML, or null; the movie then keeps whatever was read before the
+        /// failure. TiltSeries has a LoadMeta of its own, which does not set this.
+        /// </summary>
+        public Exception MetaLoadError { get; protected set; }
+
+        /// <summary>Called by a step that adds to the metadata and saves it, which would replace an unreadable XML, and every
+        /// earlier result in it, with defaults.</summary>
+        public void ThrowIfMetaUnreadable()
+        {
+            if (MetaLoadError != null)
+                throw new InvalidDataException($"{XMLPath} cannot be read: {MetaLoadError.Message}", MetaLoadError);
+        }
+
         public virtual void LoadMeta()
         {
+            MetaLoadError = null;
             if (!File.Exists(XMLPath))
                 return;
 
@@ -1096,17 +1111,38 @@ namespace Warp
                     }
                 }
             }
-            catch
+            catch (Exception e)
             {
+                MetaLoadError = e;
                 return;
             }
         }
 
+        /// <summary>
+        /// Writes a temporary file beside the XML and moves it over the XML once complete, so a reader never sees half of
+        /// one and a failed or killed writer leaves the previous one. Needs write access to the folder, and replaces a
+        /// symbolic link rather than writing through it.
+        /// </summary>
         public virtual void SaveMeta()
         {
             Directory.CreateDirectory(ProcessingDirectoryName);
 
-            using (XmlTextWriter Writer = new XmlTextWriter(XMLPath, Encoding.UTF8))
+            string TempPath = XMLPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                WriteMeta(TempPath);
+                File.Move(TempPath, XMLPath, true);
+            }
+            finally
+            {
+                if (File.Exists(TempPath))
+                    File.Delete(TempPath);
+            }
+        }
+
+        void WriteMeta(string path)
+        {
+            using (XmlTextWriter Writer = new XmlTextWriter(path, Encoding.UTF8))
             {
                 Writer.Formatting = Formatting.Indented;
                 Writer.IndentChar = '\t';
@@ -2161,6 +2197,7 @@ namespace Warp
                 RawLayers[CurrentDevice] = Helper.ArrayOfFunction(i => new float[Header.Dimensions.ElementsSlice()], NThreads);
 
             Image[] GPULayers = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, Header.Dimensions.Slice()), GPUThreads);
+            Image[] DefectLayers = defectMap != null && !IsEER ? Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, Header.Dimensions.Slice()), GPUThreads) : null;
 
             float ScaleFactor = 1 / (float)options.DownsampleFactor;
 
@@ -2169,6 +2206,19 @@ namespace Warp
                                        Math.Min(redNFrames > 0 ? redNFrames : NFrames, Header.Dimensions.Z));
 
             Image[] FrameData = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice()), ScaledDims.Z);
+
+            // As in preprocessing: EER frames too are multiplied by the gain (EerRenderer does so per electron), and only
+            // the others are corrected for defects.
+            void Correct(int t)
+            {
+                if (imageGain != null)
+                    GPULayers[t].MultiplySlices(imageGain);
+                if (DefectLayers != null)
+                {
+                    GPU.CopyDeviceToDevice(GPULayers[t].GetDevice(Intent.Read), DefectLayers[t].GetDevice(Intent.Write), Header.Dimensions.ElementsSlice());
+                    defectMap.Correct(DefectLayers[t], GPULayers[t]);
+                }
+            }
 
             if (ScaleFactor == 1f)
             {
@@ -2196,13 +2246,7 @@ namespace Warp
                     {
                         GPU.CopyHostToDevice(RawLayers[CurrentDevice][threadID], GPULayers[GPUThreadID].GetDevice(Intent.Write), RawLayers[CurrentDevice][threadID].Length);
 
-                        if (imageGain != null)
-                        {
-                            if (IsEER)
-                                GPULayers[GPUThreadID].DivideSlices(imageGain);
-                            else
-                                GPULayers[GPUThreadID].MultiplySlices(imageGain);
-                        }
+                        Correct(GPUThreadID);
 
                         GPU.Xray(GPULayers[GPUThreadID].GetDevice(Intent.Read),
                                  FrameData[z].GetDevice(Intent.Write),
@@ -2247,13 +2291,7 @@ namespace Warp
                     {
                         GPU.CopyHostToDevice(RawLayers[CurrentDevice][threadID], GPULayers[GPUThreadID].GetDevice(Intent.Write), RawLayers[CurrentDevice][threadID].Length);
 
-                        if (imageGain != null)
-                        {
-                            if (IsEER)
-                                GPULayers[GPUThreadID].DivideSlices(imageGain);
-                            else
-                                GPULayers[GPUThreadID].MultiplySlices(imageGain);
-                        }
+                        Correct(GPUThreadID);
 
                         GPU.Xray(GPULayers[GPUThreadID].GetDevice(Intent.Read),
                                  GPULayers2[GPUThreadID].GetDevice(Intent.Write),
@@ -2285,6 +2323,8 @@ namespace Warp
             }
 
             foreach (var item in GPULayers)
+                item.Dispose();
+            foreach (var item in DefectLayers ?? [])
                 item.Dispose();
 
             frameData = FrameData;

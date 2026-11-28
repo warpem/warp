@@ -80,7 +80,8 @@ mechanism. NFSv3 with attribute caching must not be used as the queue directory.
 ```
 
 Worker crash / stall → task stays in `running/<wid>/` → `SweepStalledWorkers`
-calls `RecoverOrphans`, which moves it back to `pending/` (incrementing `retry_count`).
+reads it with `ReadOrphans` (incrementing `retry_count`) and `MoveOrphan` moves it back
+to `pending/`, or to `poisoned/`, before removing the running copy.
 
 ---
 

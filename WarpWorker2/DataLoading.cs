@@ -229,6 +229,11 @@ static partial class WorkerProcess
             GPU.RawToFloat(GPURaw[gpuThreadID], rawType, GPULayers[gpuThreadID].GetDevice(Intent.Write), SourceDims.X, SourceDims.Y, true);
         }
 
+        // The scaled load's FFT plans and buffers, released with the layers in the finally below, so that a frame that
+        // fails to load does not leave them on the GPU of this long-lived worker.
+        int[] PlanForw = null, PlanBack = null;
+        Image[] GPULayersInputFT = null, GPULayersOutputFT = null, GPULayersScaled = null;
+
         try
         {
             if (scaleFactor == 1M)
@@ -296,13 +301,13 @@ static partial class WorkerProcess
                 float[][] OriginalStackData = Sink != null || Resident ? null : stack.GetHost(Intent.Write);
                 IntPtr DeviceStack = Resident ? stack.GetDevice(Intent.Write) : IntPtr.Zero;
 
-                int[] PlanForw = Helper.ArrayOfFunction(i => GPU.CreateFFTPlan(new int3(SourceDims), 1), GPUThreads);
-                int[] PlanBack = Helper.ArrayOfFunction(i => GPU.CreateIFFTPlan(ScaledDims.Slice(), 1), GPUThreads);
+                PlanForw = Helper.ArrayOfFunction(i => GPU.CreateFFTPlan(new int3(SourceDims), 1), GPUThreads);
+                PlanBack = Helper.ArrayOfFunction(i => GPU.CreateIFFTPlan(ScaledDims.Slice(), 1), GPUThreads);
 
-                Image[] GPULayersInputFT = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, new int3(SourceDims), true, true), GPUThreads);
-                Image[] GPULayersOutputFT = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice(), true, true), GPUThreads);
+                GPULayersInputFT = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, new int3(SourceDims), true, true), GPUThreads);
+                GPULayersOutputFT = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice(), true, true), GPUThreads);
 
-                Image[] GPULayersScaled = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice()), GPUThreads);
+                GPULayersScaled = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice()), GPUThreads);
 
                 object[] Locks = Helper.ArrayOfFunction(i => new object(), GPUThreads);
 
@@ -356,15 +361,6 @@ static partial class WorkerProcess
                     }
 
                 }, null);
-
-                for (int i = 0; i < GPUThreads; i++)
-                {
-                    GPU.DestroyFFTPlan(PlanForw[i]);
-                    GPU.DestroyFFTPlan(PlanBack[i]);
-                    GPULayersInputFT[i].Dispose();
-                    GPULayersOutputFT[i].Dispose();
-                    GPULayersScaled[i].Dispose();
-                }
             }
         }
         finally
@@ -374,6 +370,16 @@ static partial class WorkerProcess
             if (GPULayers2 != null)
                 foreach (var layer in GPULayers2)
                     layer.Dispose();
+            if (PlanForw != null)
+                foreach (int plan in PlanForw)
+                    GPU.DestroyFFTPlan(plan);
+            if (PlanBack != null)
+                foreach (int plan in PlanBack)
+                    GPU.DestroyFFTPlan(plan);
+            foreach (var layers in new[] { GPULayersInputFT, GPULayersOutputFT, GPULayersScaled })
+                if (layers != null)
+                    foreach (var layer in layers)
+                        layer.Dispose();
             if (GPURaw != null)
                 foreach (var raw in GPURaw)
                     GPU.FreeDevice(raw);
@@ -421,7 +427,8 @@ static partial class WorkerProcess
                                                          resident ? stack.GetDevice(Intent.Write) : IntPtr.Zero,
                                                          sink == null && !resident ? stack.GetHost(Intent.Write) : null,
                                                          onGroup: sink == null ? null : (z, frame) => sink(z, frame, 0));
-                Console.WriteLine($"Rendered {groups} EER groups of {groupFrames} frames at {size}x{size}, {electrons / (double)(groups * groupFrames) / 1e3:F0}k electrons a frame, in {timer.Elapsed.TotalMilliseconds:F0} ms");
+                Console.WriteLine($"Rendered {groups} EER groups of {groupFrames} frames at {size}x{size}, {electrons / (double)(groups * groupFrames) / 1e3:F0}k electrons a frame, in {timer.Elapsed.TotalMilliseconds:F0} ms" +
+                                  (DefectMap != null ? "; the defect map is not applied to EER movies" : ""));
                 return stack;
             }
             // A streamed render can't start over: its sink already took the groups rendered before the failure.

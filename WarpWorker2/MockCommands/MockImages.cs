@@ -101,7 +101,7 @@ static partial class WorkerProcess
     }
 
     [MockCommand(WorkerCommandNames.WaitAsyncTasks)]
-    static void MockWaitAsync(NamedSerializableObject command) { }
+    static void MockWaitAsync(NamedSerializableObject command) => GlobalTasks.WaitAll(); // needs no GPU; mock commands may queue work
     [MockCommand(WorkerCommandNames.LoadGainRef)]
     static void MockLoadGain(NamedSerializableObject command) => Console.WriteLine("[MOCK] Gain/defect initialization ignored; synthetic pixels only.");
     [MockCommand(WorkerCommandNames.SetHeaderlessParams)]

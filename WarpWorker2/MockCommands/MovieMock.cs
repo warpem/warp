@@ -30,7 +30,7 @@ static partial class WorkerProcess
         string path=(string)command.Content[0];var options=(ProcessingOptionsMovieCTF)command.Content[1];
         uint seed=MockSeed(path);float sampling=MockSampling(options.BinnedPixelSizeMean);
         options.Dimensions=MockStackDims.MultXY(sampling);
-        var movie=new Movie(path) {OptionsCTF=options};
+        var movie=new Movie(path);movie.ThrowIfMetaUnreadable();movie.OptionsCTF=options;
         movie.CTF=new CTF {PixelSize=(decimal)sampling,Amplitude=options.Amplitude>0?options.Amplitude:.07m,
             Defocus=.7m+(seed%2300)/1000m,DefocusDelta=.03m+(seed%120)/1000m,DefocusAngle=seed%180,
             Cs=options.Cs>0?options.Cs:2.7m,Voltage=options.Voltage>0?options.Voltage:300,PhaseShift=options.DoPhase?.15m+(seed%30)/100m:0};
@@ -83,7 +83,7 @@ static partial class WorkerProcess
     {
         string path=(string)command.Content[0];var options=(ProcessingOptionsMovieExport)command.Content[1];
         if(options.DoStack)throw new NotSupportedException("Aligned movie-stack export is not implemented by the real exporter and cannot be simulated as successful.");
-        var movie=new Movie(path);
+        var movie=new Movie(path);movie.ThrowIfMetaUnreadable();
         uint seed=MockSeed(path);float sampling=MockSampling(options.BinnedPixelSizeMean);options.Dimensions=MockStackDims.MultXY(sampling);
         int3 dims=new(MockStackDims.X,MockStackDims.Y,1);
         if(options.DoAverage)MockWriteMrc(movie.AveragePath,dims,sampling,(x,y,z)=>MockMicrograph(seed,x,y,dims.X,dims.Y));
@@ -115,7 +115,7 @@ static partial class WorkerProcess
     [MockCommand(WorkerCommandNames.LoadBoxNet)] static void MockLoadBoxNet(NamedSerializableObject command)=>Console.WriteLine("[MOCK] BoxNet initialization ignored.");
     [MockCommand(WorkerCommandNames.DropBoxNet)] static void MockDropBoxNet(NamedSerializableObject command) { }
     [MockCommand(WorkerCommandNames.MoviePickBoxNet)] static void MockMoviePickBoxNet(NamedSerializableObject command)
-    { new Movie((string)command.Content[0]).SaveMeta();Console.WriteLine("[MOCK] Legacy BoxNet inference skipped; use blob picking for synthetic coordinates."); }
+    { var movie=new Movie((string)command.Content[0]);movie.ThrowIfMetaUnreadable();movie.SaveMeta();Console.WriteLine("[MOCK] Legacy BoxNet inference skipped; use blob picking for synthetic coordinates."); }
     [MockCommand(WorkerCommandNames.MovieExportParticles)]
     static void MockMovieExportParticles(NamedSerializableObject command)=>MockExtract((string)command.Content[0],(ProcessingOptionsParticleExport)command.Content[1],((float2[])command.Content[2]).Length);
     [MockCommand(WorkerCommandNames.MovieExportParticlesFromFile)]

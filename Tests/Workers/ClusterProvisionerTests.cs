@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
 using Warp.Workers.Scheduling;
@@ -441,14 +442,62 @@ public class ClusterProvisionerTests
             Assert.Contains("$(hostname)-$$-1", written);
             Assert.Contains("$(hostname)-$$-2", written);
             Assert.Equal(3, Regex.Matches(written, @"--persistent").Count);
-            // A single trailing `wait` so the job holds its allocation until workers exit.
-            Assert.EndsWith("wait", written.TrimEnd());
+            // The job waits for every worker and ends with a failed one's status.
+            Assert.Equal(3, Regex.Matches(written, "\nwait \"\\$pid").Count);
+            Assert.EndsWith("(exit $rc)", written.TrimEnd());
         }
         finally
         {
             File.Delete(cfgPath); File.Delete(tmplPath);
             try { Directory.Delete(queueDir, true); } catch { }
         }
+    }
+
+    // The scheduler records the worker job's outcome from the script's exit status, so workers that crashed must not leave
+    // it completed, and one that fails early must not cut the others short. Runs the rendered script with a stub worker:
+    // the one whose id ends in the given index fails at once, the others finish a second later.
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 3)]
+    [InlineData(1, 3)]
+    public void Create_WorkerScript_WaitsForEveryWorkerAndFailsWhenOneDid(int failing, int expectedExitCode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        string root = Directory.CreateTempSubdirectory("cluster-worker-").FullName;
+        try
+        {
+            string cfgPath = Path.Combine(root, "cfg.json");
+            File.WriteAllText(cfgPath, @"{ ""submit"": ""SUBMIT {{script_path}}"", ""submit_job_id_regex"": ""(\\d+)"", ""cancel"": ""CANCEL {{job_id}}"" }");
+            string tmplPath = Path.Combine(root, "tmpl.sh");
+            File.WriteAllText(tmplPath, "#!/bin/bash\ncd \"$1\"\n{{command}}\n");
+            string stub = Path.Combine(root, "worker");
+            File.WriteAllText(stub, """
+                #!/bin/sh
+                for id; do :; done   # the worker id is the last argument
+                case "$id" in *"-$FAILING_WORKER") exit 3 ;; esac
+                sleep 1
+                echo "$id" >> finished
+                """);
+            File.SetUnixFileMode(stub, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            string queueDir = Path.Combine(root, "q");
+            Directory.CreateDirectory(queueDir);
+
+            ClusterProvisioner.Create(
+                clusterScriptPath: tmplPath, clusterConfigPath: cfgPath, externalProvisioner: false,
+                poolSize: 1, perDevice: 2, clusterVars: null,
+                workerExePath: stub, queueDir: queueDir, logDir: Path.Combine(queueDir, "logs"),
+                runner: _ => new ShellResult(0, "1", ""), registerSignalHandlers: false);
+
+            var info = new ProcessStartInfo("/bin/bash") { ArgumentList = { Path.Combine(queueDir, "cluster", "worker.sh"), root } };
+            info.Environment["FAILING_WORKER"] = failing.ToString();
+            using var process = Process.Start(info)!;
+            Assert.True(process.WaitForExit(30_000), "worker script did not finish");
+
+            Assert.Equal(expectedExitCode, process.ExitCode);
+            Assert.Equal(failing < 0 ? 2 : 1, File.ReadAllLines(Path.Combine(root, "finished")).Length);
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

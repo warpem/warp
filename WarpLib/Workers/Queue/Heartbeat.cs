@@ -33,7 +33,7 @@ namespace Warp.Workers.Queue
             // Readers only need the newest tick; older ones left by a failed listing go with the next tick.
             string[] old;
             try { old = Directory.GetFiles(_dir, _prefix + "*"); }
-            catch (IOException) { return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
             foreach (string path in old)
                 if (!string.Equals(path, newPath, StringComparison.Ordinal))
                     try { File.Delete(path); } catch { }

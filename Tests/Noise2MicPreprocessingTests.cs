@@ -69,6 +69,27 @@ public class Noise2MicPreprocessingTests
         Assert.Equal(value / (value * value + 1 / Math.Max(snr, 1e-15)), filter[y * (width / 2 + 1) + x], 4);
     }
 
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.5)]
+    public void WienerFilterFollowsTheSignOfTheFittedCtfIncludingItsPhaseShift(double phaseShift)
+    {
+        // Phase-plate data near focus: without the shift the filter inverts the wrong CTF at low and mid frequencies.
+        var ctf = new CTF { PixelSize = 2, Defocus = 0.5M, Voltage = 300, Cs = 2.7M, Amplitude = 0.07M, PhaseShift = (decimal)phaseShift };
+        int width = 128, height = 128, halfWidth = width / 2 + 1, compared = 0;
+        float[] filter = Noise2MicPreprocessing.WienerFilter(width, height, ctf, 2, 0.9f, 0.1f, 600);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < halfWidth; x++)
+            {
+                double qy = (y < (height + 1) / 2 ? y : y - height) / (height * 2.0), qx = x / (width * 2.0);
+                double value = ctf.Get1DDouble(Math.Sqrt(qx * qx + qy * qy), false);
+                if (Math.Abs(value) < 0.1 || filter[y * halfWidth + x] == 0) continue;
+                Assert.Equal(Math.Sign(value), Math.Sign(filter[y * halfWidth + x]));
+                compared++;
+            }
+        Assert.True(compared > 1000, $"{compared} bins compared");
+    }
+
     [Fact]
     public void TilesCoverTheImageWithTorchPositions()
     {

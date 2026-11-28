@@ -16,6 +16,7 @@ static partial class WorkerProcess
         Options.Dimensions = OriginalStack.Dims.MultXY((float)Options.BinnedPixelSizeMean);
 
         Movie M = new Movie(Path);
+        M.ThrowIfMetaUnreadable();
         M.ProcessCTF(OriginalStack, Options, releaseStack: !StackResident);
         M.SaveMeta();
 
@@ -29,6 +30,7 @@ static partial class WorkerProcess
         ProcessingOptionsMovieMovement Options = (ProcessingOptionsMovieMovement)Command.Content[1];
         Options.Dimensions = OriginalStack.Dims.MultXY((float)Options.BinnedPixelSizeMean);
 
+        // Motion may start from an unreadable XML: a task that redoes motion redoes everything that follows from it.
         Movie M = new Movie(Path);
         M.ProcessShift(OriginalStack, Options, releaseStack: !StackResident);
         M.SaveMeta();
@@ -43,6 +45,7 @@ static partial class WorkerProcess
         ProcessingOptionsMovieExport Options = (ProcessingOptionsMovieExport)Command.Content[1];
 
         Movie M = new Movie(Path);
+        M.ThrowIfMetaUnreadable();
         int first = Math.Max(0, Math.Min(OriginalStack.Dims.Z - 1, Options.SkipFirstN));
         int last = Math.Min(OriginalStack.Dims.Z, OriginalStack.Dims.Z - Options.SkipLastN);
         if (Options.DoDenoise && last - first < 2)
@@ -118,6 +121,7 @@ static partial class WorkerProcess
         ProcessingOptionsBoxNet Options = (ProcessingOptionsBoxNet)Command.Content[1];
 
         Movie M = new Movie(Path);
+        M.ThrowIfMetaUnreadable();
         M.MatchBoxNet2(new[] { BoxNetModel }, Options, null);
         M.SaveMeta();
 
@@ -147,6 +151,7 @@ static partial class WorkerProcess
         Options.Dimensions = OriginalStack.Dims.MultXY((float)Options.BinnedPixelSizeMean);
 
         Movie M = new Movie(Path);
+        M.ThrowIfMetaUnreadable();
         M.ExportParticles(OriginalStack, Coordinates, Options, releaseStack: !StackResident);
 
         Console.WriteLine($"Exported {Coordinates.Length} particles for {Path}");
@@ -176,7 +181,9 @@ static partial class WorkerProcess
         if (OriginalStack != null && Source.TaskId != null && Source == OriginalStackSource)
         {
             Options.Dimensions = OriginalStack.Dims.MultXY((float)Options.BinnedPixelSizeMean);
-            new Movie(Path).ExportParticles(OriginalStack, Coordinates, Options, releaseStack: !StackResident);
+            Movie Loaded = new Movie(Path);
+            Loaded.ThrowIfMetaUnreadable();
+            Loaded.ExportParticles(OriginalStack, Coordinates, Options, releaseStack: !StackResident);
             Console.WriteLine($"Exported {Coordinates.Length} particles for {Path} from the stack already loaded");
             return;
         }
@@ -184,6 +191,7 @@ static partial class WorkerProcess
         OriginalStack?.Dispose(); OriginalStack = null; OriginalStackOwner = ""; OriginalStackSource = null; StackResident = false;
 
         Movie M = new Movie(Path);
+        M.ThrowIfMetaUnreadable();
         MovieParticleExport Export = null;
         try
         {

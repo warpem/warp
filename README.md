@@ -161,10 +161,12 @@ A few notes on `{{command}}`:
 - Each worker job requests **one GPU** (`--gres=gpu:1`); the worker(s) use device `0`,
   i.e. whatever SLURM exposes to that job via `CUDA_VISIBLE_DEVICES`.
 - With `--perdevice N` (see below), `{{command}}` launches **N worker processes** in the
-  background on that GPU and ends with `wait`, so the job holds its allocation until they
-  finish. Each process names itself `"$(hostname)-$$-<i>"` — your shell expands
-  `$(hostname)` and `$$` on the compute node, and the index keeps ids unique across the
-  whole pool. This is why the script must run in a shell.
+  background on that GPU and waits for each, so the job holds its allocation until they
+  finish, and ends with a failed worker's exit status. That status is the job's when
+  `{{command}}` is the template's last command (or `set -e` stops the script there);
+  otherwise your last command sets it. Each process names itself `"$(hostname)-$$-<i>"` —
+  your shell expands `$(hostname)` and `$$` on the compute node, and the index keeps ids
+  unique across the whole pool. This is why the script must run in a shell.
 - Workers are started with `--persistent` so a momentarily empty queue does not make them
   quit early; WarpTools cancels them (via `cancel`) once everything is done.
 

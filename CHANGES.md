@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- **Denoising phase-plate data**: the denoiser's Wiener deconvolution now applies the fitted phase shift, as CTF does elsewhere. Without a phase shift the output is unchanged.
+- **M frame loading**: EER gain references are now multiplied, as in preprocessing, instead of divided. Defect maps passed to M are now applied to TIFF/MRC frames, as in preprocessing. M refinements of EER data with a gain, or of other data with a defect map, will differ from earlier runs.
+- **Particles picked on denoised micrographs**: a denoised micrograph's sides are rounded to an even number of pixels, so its pixel size is close to the nominal one but not equal, and picks converted with the nominal value drifted by up to about half a pixel across the micrograph. The particle export command now takes the micrograph the picks were made on and converts them along each axis by its actual size; `MovieDenoising.DenoisedPixelSize` gives that pixel size. Calls without the micrograph behave as before.
+- **Truncated movie metadata**: a frame series' XML is now written to a temporary file and moved into place, so a worker killed while saving leaves the previous XML instead of a truncated one. A step that adds to the metadata (CTF, average export, picking, junk detection, particle extraction) now fails on an XML it cannot read, instead of replacing it, and every earlier result in it, with defaults. Saving now needs write access to the folder, and replaces a symbolic link with a file rather than writing through it.
+- **CTF scores for narrow defocus searches**: a defocus search too narrow to provide enough decoys of its own scored its fits as unknown (NaN). It now also takes decoys from above its range, up to 4.7 µm above its lower bound. Wider searches score as before.
+- **Denoiser models cut short**: training saves the model to a temporary file, rejects an empty or unloadable one and only then moves it into place, so a write cut short by a full disk or quota no longer leaves a model that every later denoising fails to load, and a duplicate training cannot tear a model workers are loading. Training also frees the junk model first and libtorch's cached GPU memory afterwards.
+- **Training running out of GPU memory**: workers sharing a GPU with a training task kept their memory while it ran. Now they finish their current task and free their models and stacks, and the training waits up to 10 minutes for them. Workers in different cluster jobs on one node, each of which numbers its GPU 0, no longer block each other's GPU: the lock names the GPU as the node does.
+- **Cluster worker jobs always reported success**: the generated `{{command}}` ended with a bare `wait`. It now waits for each worker process and ends with a failed worker's exit status (see the README for when that becomes the job's status).
+- **Workers without a usable GPU**: a worker whose device CUDA cannot see, or whose CUDA library does not load, now marks itself sick with a reason naming the GPU environment variables, instead of crashing at startup.
+- **Workers giving up on brief filesystem errors**: a heartbeat that cannot be written is retried every second for up to a minute, and a queue that cannot be read is retried for up to two minutes, before the worker exits. A claim whose rename was reported failed although it happened is no longer lost, and a task left in a worker's folder goes back to the queue.
+- **Tasks that hang**: a task's `MaxRuntimeSeconds` is now enforced. A task that runs over is recorded as failed, with the commands it finished and without counting against its host, and its worker process ends so the stuck task cannot write anything while it is retried. The worker also ends a task it is still running once its heartbeat has given up, since the task is then retried elsewhere.
+- **Tasks lost or run twice after a worker crash**: the heartbeat sweep now moves each of a dead worker's tasks to pending or poisoned before removing it, keeps the worker's folder (and the host the crash is charged to) until every task is out, poisons task files it cannot parse, and drops copies of tasks that already finished or are queued elsewhere. A failure reported after a task's completion was recorded is ignored. A worker removes leftover copies of tasks it finished before it exits. A retried task no longer reports the commands an earlier attempt finished.
+- **Workers left over from an earlier run**: a worker whose claim on a task is taken away (its queue directory replaced for a new run, or its task taken back by the sweep) now stops before its next command and records nothing, where it used to finish the task and record it, possibly in the new run's queue. An idle worker whose folder is gone exits instead of making it again and claiming the new run's tasks. Such a worker exits with code 0 whichever check notices first, so a pool that restarts failed workers does not restart it.
+- **A failed task's background writes**: writes a failed task left running (particle stacks) are now waited for and reported with that task, instead of failing the next task on the worker.
+- **Task logs written after the outcome**: nothing is written to a task's log once its outcome is recorded, so a caller can remove logs as soon as it has the result.
+- **Taking a task back**: withdrawing a task no longer fails when an earlier withdrawal of the same task left its renamed file behind.
+- **GPU resources on failed loads and re-initialisation**: the FFT plans and buffers of a scaled stack load are released when a frame fails to load, and a worker re-initialised without a gain reference or defect map no longer keeps a released one from before. EER loads say when a defect map was given, since it is not applied to EER movies.
+
+### Changes for developers
+
+- `TaskQueue.MarkDone` and `MarkFailed` return a `Settlement`: `Recorded`, `CopyLeft` (published, but the running copy could not be removed; `ReturnLeftovers` removes it later) or `Revoked` (the claim was gone and nothing was published). They no longer throw when only removing the running copy fails. `TaskQueue.StillClaimed` and `WorkerFolderPresent` let a worker check its claim. `TaskQueue.ClaimOne` takes an optional `createWorkerFolder` (default true); a worker passes false, so a claim never makes its folder again.
+- `MovieExportParticlesFromStar` takes an optional trailing `coordinateMicrographPath`; workers that predate it ignore it.
+
 ## v2.0.0dev41
 
 ### New Features

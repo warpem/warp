@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using Warp;
+using Warp.Headers;
 using Warp.Tools;
 using Warp.Workers;
 
@@ -66,11 +67,14 @@ static partial class WorkerProcess
     static void TrainMovieDenoiser(NamedSerializableObject command)
     {
         // Training is a standalone queue task; release a prior movie/model before allocating its batches.
-        OriginalStack?.Dispose(); OriginalStack = null; OriginalStackOwner = ""; OriginalStackSource = null;
-        MicrographDenoiserModel?.Dispose(); MicrographDenoiserModel = null; MicrographDenoiserPath = "";
-        MovieDenoising.TrainMovies((string[])command.Content[0], (string)command.Content[1], (string)command.Content[2],
-            (int)command.Content[3], DeviceID, (float)command.Content[6], (float)command.Content[4], (float)command.Content[5],
-            eraseObjects: (bool)command.Content[7]);
+        ReleaseGpuMemory();
+        try
+        {
+            MovieDenoising.TrainMovies((string[])command.Content[0], (string)command.Content[1], (string)command.Content[2],
+                (int)command.Content[3], DeviceID, (float)command.Content[6], (float)command.Content[4], (float)command.Content[5],
+                eraseObjects: (bool)command.Content[7]);
+        }
+        finally { EmptyTorchCache(); } // the training's peak: activations, gradients, optimizer state
     }
 
     [Command(WorkerCommandNames.MovieSegmentJunk)]
@@ -113,6 +117,16 @@ static partial class WorkerProcess
         string starPath = (string)command.Content[2];
         float sampling = (float)command.Content[3];
         if (!float.IsFinite(sampling) || sampling <= 0) throw new ArgumentOutOfRangeException(nameof(sampling));
+        var movie = new Movie(path);
+        // Picks on a micrograph of known origin are converted by its size relative to the average, along each axis: a
+        // denoised micrograph's sides are rounded to even pixels, so its pixel size is close to the nominal one, not equal.
+        var scale = new float2(sampling);
+        if (command.Content.Length > 9 && command.Content[9] is string micrograph && !string.IsNullOrEmpty(micrograph))
+        {
+            int3 average = MapHeader.ReadFromFile(movie.AveragePath).Dimensions, picked = MapHeader.ReadFromFile(micrograph).Dimensions;
+            float pixel = (float)options.BinnedPixelSizeMean;
+            scale = new float2(average.X * pixel / picked.X, average.Y * pixel / picked.Y);
+        }
         var table = new Star(starPath);
         // Only the picks within the score bounds are extracted, and their rows are recorded in stack order.
         string extractedStarPath = (string)command.Content[8];
@@ -123,9 +137,9 @@ static partial class WorkerProcess
         {
             float xx = float.Parse(x[i], CultureInfo.InvariantCulture), yy = float.Parse(y[i], CultureInfo.InvariantCulture);
             if (!float.IsFinite(xx) || !float.IsFinite(yy)) throw new InvalidDataException("Non-finite particle coordinates.");
-            coordinates[i] = new float2(xx, yy) * sampling;
+            coordinates[i] = new float2(xx * scale.X, yy * scale.Y);
         }
-        var movie = new Movie(path);
+        movie.ThrowIfMetaUnreadable();
         if (coordinates.Length == 0)
         {
             // There is no stack for an empty list; one left from an earlier extraction is no longer valid.

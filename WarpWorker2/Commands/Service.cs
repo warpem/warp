@@ -39,8 +39,10 @@ static partial class WorkerProcess
     [Command(WorkerCommandNames.LoadGainRef)]
     static void LoadGainRef(NamedSerializableObject command)
     {
-        GainRef?.Dispose();
-        DefectMap?.Dispose();
+        // Cleared, not only disposed: an Init without a gain or defect map, or one that fails below, must not leave the
+        // next movie a disposed map to apply.
+        GainRef?.Dispose(); GainRef = null;
+        DefectMap?.Dispose(); DefectMap = null;
 
         string GainPath = (string)command.Content[0];
         bool FlipX = (bool)command.Content[1];

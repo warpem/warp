@@ -82,6 +82,7 @@ public static class MovieJunk
     {
         if (!float.IsFinite(pixelSize) || pixelSize <= 0) throw new ArgumentOutOfRangeException(nameof(pixelSize));
         var movie = new Movie(moviePath);
+        movie.ThrowIfMetaUnreadable();
         if (!File.Exists(movie.AveragePath)) throw new FileNotFoundException("Junk segmentation needs the aligned average.", movie.AveragePath);
         var timer = System.Diagnostics.Stopwatch.StartNew();
         bool halves = File.Exists(movie.AverageOddPath) && File.Exists(movie.AverageEvenPath);

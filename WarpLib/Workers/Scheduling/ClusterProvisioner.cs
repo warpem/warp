@@ -177,12 +177,21 @@ namespace Warp.Workers.Scheduling
 
             // Each cluster job owns one GPU (device 0). Multiple --perdevice processes
             // share it. The shell pid and per-process index make worker ids unique.
+            // A bare `wait` returns 0 however the workers ended: wait for each (a variable per
+            // worker, since zsh does not split an unquoted list) and end with a failed one's
+            // status; `(exit $rc)` rather than `exit` lets template lines after {{command}} run.
             var sb = new StringBuilder();
             for (int i = 0; i < perDevice; i++)
+            {
                 sb.AppendLine(
                     $"{ShellQuote(workerExePath)} --device 0 --queue-dir {ShellQuote(queueDir)} " +
                     $"--log-dir {ShellQuote(logDir)} --persistent --worker-id \"$(hostname)-$$-{i}\" &");
-            sb.Append("wait");
+                sb.AppendLine($"pid{i}=$!");
+            }
+            sb.AppendLine("rc=0");
+            for (int i = 0; i < perDevice; i++)
+                sb.AppendLine($"wait \"$pid{i}\" || rc=$?");
+            sb.Append("(exit $rc)");
 
             // Built-ins win over user-supplied variables. tasks_dir/logs_dir are raw paths
             // for use in scheduler directives; static command arguments are shell-quoted.

@@ -52,7 +52,7 @@ static partial class WorkerProcess
         if(movie.OptionsCTF==null)throw new InvalidOperationException("CTF metadata is required before mock denoising.");
         // Real denoising deconvolves the average on the fly at the denoiser's sampling; the mock writes that size.
         var source=MapHeader.ReadFromFile(movie.AveragePath);float sampling=MovieDenoising.Sampling(inputSampling);uint seed=MockSeed(path);
-        int3 dims=new(Math.Max(4,(int)Math.Round(source.Dimensions.X*inputSampling/sampling/2)*2),Math.Max(4,(int)Math.Round(source.Dimensions.Y*inputSampling/sampling/2)*2),1);
+        int2 resampled=MovieDenoising.ResampledDims(new int2(source.Dimensions.X,source.Dimensions.Y),inputSampling,sampling);int3 dims=new(resampled.X,resampled.Y,1);
         MockWriteMrc(movie.AverageDenoisedPath,dims,sampling,(x,y,z)=>MockMicrograph(seed,x,y,dims.X,dims.Y,.035f));
         MockPause();Console.WriteLine($"[MOCK] Synthetic denoised micrograph for {path}");
     }
@@ -62,7 +62,7 @@ static partial class WorkerProcess
     {
         string path=(string)command.Content[0];float inputSampling=(float)command.Content[1];
         if(!float.IsFinite(inputSampling)||inputSampling<=0)throw new ArgumentOutOfRangeException(nameof(inputSampling));
-        var movie=new Movie(path);
+        var movie=new Movie(path);movie.ThrowIfMetaUnreadable();
         // Real segmentation runs JunkNet on the average at 6 Å/pixel; the mock marks a disc of junk in one corner of
         // movies whose name asks for it ("junk"), and none elsewhere, so other mock results do not change.
         var source=MapHeader.ReadFromFile(movie.AveragePath);
@@ -113,6 +113,8 @@ static partial class WorkerProcess
     static void MockMovieExportParticlesFromStar(NamedSerializableObject command)
     {
         float sampling=(float)command.Content[3];if(!float.IsFinite(sampling)||sampling<=0)throw new ArgumentOutOfRangeException(nameof(sampling));
+        // Like the real worker, which reads the size of the micrograph the picks were made on when one is given.
+        if(command.Content.Length>9&&command.Content[9] is string micrograph&&!string.IsNullOrEmpty(micrograph))MapHeader.ReadFromFile(micrograph);
         var table=new Star((string)command.Content[2]);
         if(!table.HasColumn("rlnCoordinateX")||!table.HasColumn("rlnCoordinateY"))throw new InvalidDataException("Missing mock particle coordinates.");
         string extracted=(string)command.Content[8];
@@ -124,7 +126,7 @@ static partial class WorkerProcess
     }
     static void MockExtract(string path,ProcessingOptionsParticleExport options,int count)
     {
-        var movie=new Movie(path);string output=Path.Combine(movie.ParticlesDir,movie.RootName+options.Suffix+".mrcs");
+        var movie=new Movie(path);movie.ThrowIfMetaUnreadable();string output=Path.Combine(movie.ParticlesDir,movie.RootName+options.Suffix+".mrcs");
         int box=options.BoxSizeResample>0?options.BoxSizeResample:options.BoxSize;
         if(box<2)throw new ArgumentOutOfRangeException(nameof(options.BoxSize));
         if(count==0){File.Delete(output);return;}

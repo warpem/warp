@@ -52,13 +52,14 @@ public static class Noise2MicPreprocessing
 
     /// <summary>
     /// The Wiener filter over an rfft2 grid ((width / 2 + 1) × height, x fastest), as deconvolve_ctf and simulate_ctf
-    /// compute it: mean defocus, no astigmatism or phase shift.
+    /// compute it: mean defocus, no astigmatism. Unlike Noise2Mic it subtracts the fitted phase shift, as <see cref="CTF"/>
+    /// does, so phase-plate data are deconvolved with their own CTF.
     /// </summary>
     public static float[] WienerFilter(int width, int height, CTF ctf, float pixelSize, float strength, float falloff, float highpassAngstrom)
     {
         int halfWidth = width / 2 + 1;
         double voltage = (double)ctf.Voltage * 1000, lambda = 12.2643247 / Math.Sqrt(voltage * (1 + voltage * 0.978466e-6));
-        double cs = (double)ctf.Cs * 1e7, defocus = -(double)ctf.Defocus * 1e4, amplitude = (double)ctf.Amplitude;
+        double cs = (double)ctf.Cs * 1e7, defocus = -(double)ctf.Defocus * 1e4, amplitude = (double)ctf.Amplitude, phaseShift = (double)ctf.PhaseShift * Math.PI;
         double phaseContrast = Math.Sqrt(Math.Max(0, 1 - amplitude * amplitude));
         double cutoff = highpassAngstrom > 0 ? 1.0 / highpassAngstrom : 0, strengthTerm = Math.Pow(10, 3 * strength);
         var filter = new float[halfWidth * height];
@@ -70,7 +71,7 @@ public static class Noise2MicPreprocessing
             for (int x = 0; x < halfWidth; x++)
             {
                 double qx = x / (width * (double)pixelSize), q2 = qx * qx + qy * qy, q = Math.Sqrt(q2);
-                double gamma = Math.PI * lambda * defocus * q2 + 0.5 * Math.PI * cs * lambda * lambda * lambda * q2 * q2;
+                double gamma = Math.PI * lambda * defocus * q2 + 0.5 * Math.PI * cs * lambda * lambda * lambda * q2 * q2 - phaseShift;
                 double value = amplitude * Math.Cos(gamma) - phaseContrast * Math.Sin(gamma);
                 double highpass = cutoff > 0 ? (1 - Math.Cos(Math.Min(q / cutoff, 1) * Math.PI)) * 0.5 : 1;
                 double snr = Math.Exp(-q * pixelSize * 2 * falloff * 100) * strengthTerm * highpass;

@@ -35,11 +35,16 @@ public static class CtfSignal
 
     const int Degree = 4, Sectors = 24, MinimumDecoys = 30;
     const double Exclusion = .25, DecoyStep = .03, AstigmatismBound = .5;
+    /// <summary>
+    /// How far above its bottom a search too narrow for decoys of its own (<see cref="ExtendsDecoys"/>) takes them: the span
+    /// of a typical 0.3–5 µm search. Decoys from a narrower span share some of the fit's rings, which then score low.
+    /// </summary>
+    const double ExtendedDecoySpan = 4.7;
     static readonly double[] AstigmatismSteps = { -.3, -.15, 0, .15, .3 };
     static readonly (double Defocus, double Astigmatism)[] ClimbSteps = { (.004, .04), (.002, .02), (.001, .01) };
 
     /// <summary>Scores the fitting band's patch spectra, as <see cref="CtfPowerSpectrum.Extractor"/> returns them.</summary>
-    /// <returns>The score, at least 0; NaN if the spectrum or the defocus search range is too small to tell.</returns>
+    /// <returns>The score, at least 0; NaN if the spectrum is too small to tell.</returns>
     /// <param name="modulation">Per sample, the transfer that multiplies sin²γ (<see cref="SlabModulation"/>), or null for none.</param>
     public static double Score(IReadOnlyList<CtfPowerSpectrum.Observation> patches, CTF fit, double zMin, double zMax, double[] modulation = null)
     {
@@ -85,8 +90,10 @@ public static class CtfSignal
         if (spectrum == null || !(zMax > zMin)) return double.NaN;
         double defocus = (double)fit.Defocus;
         var (ax, ay) = Astigmatism(fit);
-        int steps = Math.Max(2 * MinimumDecoys, (int)Math.Ceiling((zMax - zMin) / DecoyStep));
-        var decoys = Enumerable.Range(0, steps + 1).Select(i => zMin + (zMax - zMin) * i / steps)
+        // A defocus the search could not reach is no less wrong a decoy.
+        double decoyMax = ExtendsDecoys(zMin, zMax) ? Math.Max(zMax, zMin + ExtendedDecoySpan) : zMax;
+        int steps = DecoySteps(zMin, decoyMax);
+        var decoys = Enumerable.Range(0, steps + 1).Select(i => zMin + (decoyMax - zMin) * i / steps)
             .Where(d => Math.Abs(d - defocus) > Exclusion).ToArray();
         if (decoys.Length < MinimumDecoys) return double.NaN;
         var best = new double[decoys.Length];
@@ -99,13 +106,28 @@ public static class CtfSignal
                     double v = spectrum.Correlation(decoys[i], x, y);
                     if (v > value) { value = v; start = (decoys[i], x, y); }
                 }
-            best[i] = spectrum.Climb(start, value, zMin, zMax);
+            best[i] = spectrum.Climb(start, value, zMin, decoyMax);
         });
         double median = Median(best), spread = 1.4826 * Median(best.Select(b => Math.Abs(b - median)).ToArray());
         if (!(spread > 1e-12)) return double.NaN;
         double own = spectrum.Climb((defocus, ax, ay), spectrum.Correlation(defocus, ax, ay), zMin, zMax);
         return Math.Max(0, (own - median) / spread);
     }
+
+    /// <summary>
+    /// Whether a defocus search over [zMin, zMax] µm is too narrow to leave <see cref="MinimumDecoys"/> outside the
+    /// exclusion around some fit in it, so that its scores take decoys from above it too. Other searches use their own.
+    /// </summary>
+    public static bool ExtendsDecoys(double zMin, double zMax)
+    {
+        if (!(zMax > zMin)) return false;
+        int steps = DecoySteps(zMin, zMax);
+        // The most evenly spaced defoci the exclusion can hold, wherever the fit is; the margin counts ties as held.
+        int excluded = Math.Min(steps + 1, (int)Math.Floor(2 * Exclusion * steps / (zMax - zMin) + 1e-9) + 1);
+        return steps + 1 - excluded < MinimumDecoys;
+    }
+
+    static int DecoySteps(double zMin, double zMax) => Math.Max(2 * MinimumDecoys, (int)Math.Ceiling((zMax - zMin) / DecoyStep));
 
     /// <summary>The fit's astigmatism components, in µm, as the CTF fit parametrizes them.</summary>
     public static (double X, double Y) Astigmatism(CTF fit)

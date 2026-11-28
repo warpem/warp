@@ -128,6 +128,15 @@ namespace Warp.Workers.Scheduling
                 try { t = TaskItem.FromJson(File.ReadAllText(f)); }
                 catch (FileNotFoundException) { continue; }
 
+                // A failure reported after the task's done/ record was published (its cleanup failed) is not the
+                // task's or its host's: the task finished, and running it again would redo it untracked.
+                if (File.Exists(Path.Combine(_layout.Done, t.TaskId + ".json")))
+                {
+                    Console.Error.WriteLine($"[pool] task {t.TaskId} finished; ignoring a failure reported after it was recorded: {t.Error}");
+                    File.Delete(f);
+                    continue;
+                }
+
                 if (!string.IsNullOrEmpty(t.FailedOnHost))
                 {
                     _failures.RecordFailure(t.FailedOnHost, t.TaskId);
@@ -152,9 +161,11 @@ namespace Warp.Workers.Scheduling
                 {
                     // Re-pend for another attempt on a (hopefully) different worker. Pending first: if removing the
                     // failed record fails, the next tick re-pends the same task again instead of losing it.
+                    // The next attempt starts from nothing: a later crash must not report this attempt's commands as finished.
                     t.RetryCount++;
                     t.Error = null;
                     t.FailedOnHost = null;
+                    t.CompletedCommands = 0;
                     _queue.Enqueue(t);
                     File.Delete(f);
                 }
@@ -242,28 +253,35 @@ namespace Warp.Workers.Scheduling
                         string crashedHost = null;
                         try { crashedHost = File.ReadAllText(Path.Combine(wdir, "hostname")).Trim(); } catch { }
 
-                        var orphans = _queue.RecoverOrphans(workerId);
-                        foreach (var t in orphans)
+                        // Each orphan leaves running/ only once it is pending or poisoned, so a write that fails (quota, a
+                        // full disk, NFS) leaves it, its folder and its monitor for the next sweep. Retrying is idempotent:
+                        // failures are recorded per host and task as a set.
+                        bool allRecovered = true;
+                        foreach (var (path, t) in _queue.ReadOrphans(workerId))
                         {
-                            if (crashedHost != null)
-                                _failures.RecordFailure(crashedHost, t.TaskId);
-
-                            bool willPoison = _failures.ShouldPoison(t.TaskId) || _failures.ShouldPoisonByRetry(t.RetryCount);
-                            string disposition = willPoison
-                                ? $"poisoned after {t.RetryCount} attempt(s)"
-                                : $"will retry (attempt {t.RetryCount})";
-                            string host = crashedHost ?? "unknown host";
-                            Console.Error.WriteLine($"[pool] task {t.TaskId} crashed on {host} (worker stalled) — {disposition}");
-                            WriteLogTailToStderr(t.TaskId, tailLines: 8);
-
-                            if (willPoison)
+                            try
                             {
-                                string dst = Path.Combine(_layout.Poisoned, t.TaskId + ".json");
-                                try { File.WriteAllText(dst, t.ToJson()); } catch { }
+                                // Settled before its worker died (a copy it could not remove), or already retried: re-pended,
+                                // this copy would run the task twice.
+                                if (_queue.IsAccountedFor(t.TaskId, workerId)) { File.Delete(path); continue; }
+
+                                if (crashedHost != null)
+                                    _failures.RecordFailure(crashedHost, t.TaskId);
+
+                                bool willPoison = t.Error != null || _failures.ShouldPoison(t.TaskId) || _failures.ShouldPoisonByRetry(t.RetryCount);
+                                string disposition = willPoison
+                                    ? $"poisoned after {t.RetryCount} attempt(s)"
+                                    : $"will retry (attempt {t.RetryCount})";
+                                string host = crashedHost ?? "unknown host";
+                                Console.Error.WriteLine($"[pool] task {t.TaskId} crashed on {host} (worker stalled) — {disposition}");
+                                WriteLogTailToStderr(t.TaskId, tailLines: 8);
+
+                                _queue.MoveOrphan(path, t, willPoison);
                             }
-                            else
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                             {
-                                _queue.Enqueue(t);
+                                Console.Error.WriteLine($"[pool] task {t.TaskId} of stalled worker {workerId} could not be recovered yet: {ex.Message}");
+                                allRecovered = false;
                             }
                         }
 
@@ -271,6 +289,7 @@ namespace Warp.Workers.Scheduling
                         if (crashedHost != null)
                             PublishBlacklist();
 
+                        if (!allRecovered) continue;
                         TryRemoveEmptyDir(wdir);
                     }
                     else
@@ -284,9 +303,11 @@ namespace Warp.Workers.Scheduling
         {
             try
             {
-                // Remove only heartbeat / hostname / sick sidecars, then the dir.
-                foreach (string f in Directory.GetFiles(dir))
-                    File.Delete(f);
+                // A task file (one the sweep could not read, or one a falsely stalled worker claimed after the listing)
+                // keeps the folder for the next sweep, with its hostname and sick sidecars, which attribute the crash.
+                string[] files = Directory.GetFiles(dir);
+                if (files.Any(f => f.EndsWith(".json", StringComparison.Ordinal))) return;
+                foreach (string f in files) File.Delete(f);
                 Directory.Delete(dir);
             }
             catch { /* not empty or racing; leave it */ }

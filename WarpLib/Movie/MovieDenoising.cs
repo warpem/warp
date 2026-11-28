@@ -30,6 +30,20 @@ public static class MovieDenoising
 
     public static float Sampling(float pixelSize) => Math.Max(Noise2MicTorch.PixelSize, pixelSize);
 
+    /// <summary>The size an image of <paramref name="dims"/> pixels of <paramref name="inputPixel"/> Å is resampled to at <paramref name="sampling"/>: even on each side.</summary>
+    public static int2 ResampledDims(int2 dims, float inputPixel, float sampling) =>
+        new(Math.Max(4, (int)Math.Round(dims.X * inputPixel / sampling / 2) * 2), Math.Max(4, (int)Math.Round(dims.Y * inputPixel / sampling / 2) * 2));
+
+    /// <summary>
+    /// The per-axis pixel size of the micrograph denoised from an average of <paramref name="averageDims"/> at
+    /// <paramref name="pixelSize"/>: near <see cref="Sampling"/>, not equal, since its sides are rounded to even pixels.
+    /// </summary>
+    public static float2 DenoisedPixelSize(int2 averageDims, float pixelSize)
+    {
+        int2 dims = ResampledDims(averageDims, pixelSize, Sampling(pixelSize));
+        return new float2(averageDims.X * pixelSize / dims.X, averageDims.Y * pixelSize / dims.Y);
+    }
+
     /// <summary>A normalized, deconvolved image on the canvas Noise2Mic crops to (at least one patch per side).</summary>
     public readonly record struct Prepared(float[] Data, int Width, int Height, int OriginalWidth, int OriginalHeight);
 
@@ -252,8 +266,7 @@ public static class MovieDenoising
         using (var image = Image.FromFile(source))
         {
             if (image.Dims.Z != 1) throw new InvalidDataException("Expected one micrograph slice.");
-            var dims = new int2(Math.Max(4, (int)Math.Round(image.Dims.X * inputPixel / sampling / 2) * 2),
-                                Math.Max(4, (int)Math.Round(image.Dims.Y * inputPixel / sampling / 2) * 2));
+            var dims = ResampledDims(new int2(image.Dims.X, image.Dims.Y), inputPixel, sampling);
             // Normalization after deconvolution makes the scale irrelevant.
             using var fft = image.AsFFT(false, plans?.Forward(image.Dims.Slice()) ?? 0);
             using var scaledFft = fft.AsPadded(dims);
@@ -493,7 +506,17 @@ public static class MovieDenoising
             learningRate *= gamma;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputModel))!);
-        network.Save(outputModel, strength, falloff);
+        // The native save checks no write, so a file cut short (quota, or a full disk that NFS reports late) would pass for
+        // a model: read it back before it takes the model's name, which also keeps a duplicate training from tearing it.
+        string written = $"{outputModel}.writing.{Environment.ProcessId}.{Guid.NewGuid():N}";
+        try
+        {
+            network.Save(written, strength, falloff);
+            if (new FileInfo(written).Length == 0) throw new IOException($"The denoiser model could not be written to {outputModel}.");
+            network.Load(written);
+            File.Move(written, outputModel, overwrite: true);
+        }
+        finally { try { File.Delete(written); } catch (IOException) { } }
         File.Delete(TrainingProgress.PathFor(outputModel));
     }
 
