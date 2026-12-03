@@ -123,7 +123,7 @@ public class CubicGridInterpolationTests
             float[] interpolated = native.GetInterpolated(positions);
             for (int i = 0; i < positions.Length; i++)
             {
-                Assert.InRange(managed.Evaluate(positions[i]) - interpolated[i], -2e-6, 2e-6);
+                Assert.Equal(BitConverter.SingleToInt32Bits(interpolated[i]), BitConverter.SingleToInt32Bits(managed.Evaluate(positions[i])));
                 float value = managed.EvaluateWithGradient(positions[i], out float3 gradient);
                 float nativeValue = native.GetInterpolatedWithGradient(positions[i], out float3 nativeGradient);
                 Assert.InRange(value - nativeValue, -2e-6, 2e-6);

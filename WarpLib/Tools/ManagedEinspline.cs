@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Warp.Tools
 {
@@ -38,6 +40,9 @@ namespace Warp.Tools
         readonly Axis[] Axes;
         readonly int[] CoefStrides;
         readonly float[] Coefs;
+        // For splines over two or three axes, the coefficients of four consecutive cells along the slowest axis side by
+        // side: RowLanes[4 * o + r] = Coefs[o + r * CoefStrides[0]], so one vector load holds a coefficient of all four.
+        readonly float[] RowLanes;
 
         public ManagedEinspline(float[] values, int3 dims, DimensionSets set, float3 margins)
         {
@@ -95,6 +100,14 @@ namespace Warp.Tools
                     if (d < 0)
                         break;
                 }
+            }
+
+            if (n >= 2)
+            {
+                RowLanes = new float[4 * Coefs.Length];
+                for (int o = 0; o < Coefs.Length; o++)
+                    for (int r = 0; r < 4 && o + r * CoefStrides[0] < Coefs.Length; r++)
+                        RowLanes[4 * o + r] = Coefs[o + r * CoefStrides[0]];
             }
         }
 
@@ -181,51 +194,62 @@ namespace Warp.Tools
             }
         }
 
-        static void Weights(float t, Span<float> w)
-        {
-            float t3 = t * t * t, t2 = t * t;
-            for (int r = 0; r < 4; r++)
-                w[r] = Af[4 * r] * t3 + Af[4 * r + 1] * t2 + Af[4 * r + 2] * t + Af[4 * r + 3] * 1f;
-        }
-
         static float Coordinate(float3 position, int warpAxis) => warpAxis == 0 ? position.X : warpAxis == 1 ? position.Y : position.Z;
 
-        /// <summary>Four coefficients from <paramref name="o"/> on, weighted along the fastest spline axis.</summary>
-        float Run(int o, ReadOnlySpan<float> w) => Coefs[o] * w[0] + Coefs[o + 1] * w[1] + Coefs[o + 2] * w[2] + Coefs[o + 3] * w[3];
+        // Column c of Af across its four rows: lane r of a weight vector is basis function r at t, computed as einspline
+        // computes it.
+        static readonly Vector128<float> A0 = Vector128.Create(Af[0], Af[4], Af[8], Af[12]), A1 = Vector128.Create(Af[1], Af[5], Af[9], Af[13]),
+                                         A2 = Vector128.Create(Af[2], Af[6], Af[10], Af[14]), A3 = Vector128.Create(Af[3], Af[7], Af[11], Af[15]);
 
-        static float Sum(ReadOnlySpan<float> w, ReadOnlySpan<float> v) => w[0] * v[0] + w[1] * v[1] + w[2] * v[2] + w[3] * v[3];
+        static Vector128<float> WeightLanes(float t)
+        {
+            float t3 = t * t * t, t2 = t * t;
+            return A0 * t3 + A1 * t2 + A2 * t + A3 * 1f;
+        }
 
-        /// <summary>The spline's value at a position in the grid's normalized coordinates.</summary>
+        Vector128<float> WeightsAlong(int a, float3 position, out int cell)
+        {
+            Split(Axes[a], Coordinate(position, Axes[a].Warp), out float t, out cell);
+            return WeightLanes(t);
+        }
+
+        /// <summary>
+        /// The four coefficients from <paramref name="o"/> on along the fastest spline axis, weighted and summed as einspline
+        /// does; lane r does so from the cell r steps further along the slowest axis. The loads are unchecked: Split keeps
+        /// every cell at most Num − 2, so all four cells' coefficients lie inside the arrays.
+        /// </summary>
+        Vector128<float> RunLanes(int o, Vector128<float> w)
+        {
+            ref float lanes = ref MemoryMarshal.GetArrayDataReference(RowLanes);
+            return Vector128.LoadUnsafe(ref lanes, (nuint)(4 * o)) * w.GetElement(0) + Vector128.LoadUnsafe(ref lanes, (nuint)(4 * (o + 1))) * w.GetElement(1) +
+                   Vector128.LoadUnsafe(ref lanes, (nuint)(4 * (o + 2))) * w.GetElement(2) + Vector128.LoadUnsafe(ref lanes, (nuint)(4 * (o + 3))) * w.GetElement(3);
+        }
+
+        /// <summary>
+        /// The spline's value at a position in the grid's normalized coordinates. The sums follow einspline's
+        /// eval_UBspline_*d_s term by term; the four cells along the slowest axis are summed side by side in one vector.
+        /// </summary>
         public float Evaluate(float3 position)
         {
-            Span<float> w = stackalloc float[12];
-            Span<int> cell = stackalloc int[3];
-            for (int a = 0; a < Axes.Length; a++)
-            {
-                Split(Axes[a], Coordinate(position, Axes[a].Warp), out float t, out cell[a]);
-                Weights(t, w.Slice(4 * a, 4));
-            }
-
-            // The sums follow einspline's eval_UBspline_*d_s, term by term.
+            Vector128<float> wx = WeightsAlong(0, position, out int c0);
             if (Axes.Length == 1)
-                return Run(cell[0], w);
+            {
+                ReadOnlySpan<float> coefs = Coefs.AsSpan(c0, 4);
+                return coefs[0] * wx.GetElement(0) + coefs[1] * wx.GetElement(1) + coefs[2] * wx.GetElement(2) + coefs[3] * wx.GetElement(3);
+            }
 
-            Span<float> rows = stackalloc float[4];
+            Vector128<float> wy = WeightsAlong(1, position, out int c1), rows;
             if (Axes.Length == 2)
+                rows = RunLanes(c0 * CoefStrides[0] + c1, wy);
+            else
             {
-                for (int r = 0; r < 4; r++)
-                    rows[r] = Run((cell[0] + r) * CoefStrides[0] + cell[1], w.Slice(4, 4));
-                return Sum(w, rows);
+                Vector128<float> wz = WeightsAlong(2, position, out int c2);
+                int o = c0 * CoefStrides[0] + c1 * CoefStrides[1] + c2, ys = CoefStrides[1];
+                rows = RunLanes(o, wz) * wy.GetElement(0) + RunLanes(o + ys, wz) * wy.GetElement(1) +
+                       RunLanes(o + 2 * ys, wz) * wy.GetElement(2) + RunLanes(o + 3 * ys, wz) * wy.GetElement(3);
             }
-
-            Span<float> lines = stackalloc float[4];
-            for (int r = 0; r < 4; r++)
-            {
-                for (int s = 0; s < 4; s++)
-                    lines[s] = Run((cell[0] + r) * CoefStrides[0] + (cell[1] + s) * CoefStrides[1] + cell[2], w.Slice(8, 4));
-                rows[r] = Sum(w.Slice(4, 4), lines);
-            }
-            return Sum(w, rows);
+            Vector128<float> terms = wx * rows;
+            return terms.GetElement(0) + terms.GetElement(1) + terms.GetElement(2) + terms.GetElement(3);
         }
 
         /// <summary>
