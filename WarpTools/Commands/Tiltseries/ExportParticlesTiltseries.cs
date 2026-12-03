@@ -2,7 +2,6 @@ using CommandLine;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -244,7 +243,8 @@ namespace WarpTools.Commands
                 PrepareWarpWorkerExportOptions(cli, cli.Options);
             int OutputImageDimensionality = DetermineOutputImageDimensionality(cli);
 
-            var OutputStarTables = new Dictionary<string, Star>();
+            var SubvolumeTables = new Dictionary<string, Star>();
+            var ParticleSeriesTables = new Dictionary<string, ParticleSeriesTables>();
             string OutputStarPath = Path.GetFullPath(cli.OutputStarFile);
             int nextOpticsGroup = 0;
             var ExtractionSnapshots = new List<string>();
@@ -266,7 +266,7 @@ namespace WarpTools.Commands
             // consumed by the onSuccess hook to construct the output STAR tables. The
             // heavy export runs in the worker; the orchestrator only builds metadata.
             // DistributeItems invokes onSuccess single-threaded on the result-polling
-            // thread (after LoadMeta), so neither this dictionary nor OutputStarTables
+            // thread (after LoadMeta), so neither this dictionary nor the output tables
             // needs locking — unlike the old IterateOverItems path that ran callbacks
             // concurrently across workers.
             var ExportData = new Dictionary<string,
@@ -355,15 +355,16 @@ namespace WarpTools.Commands
 
                     if (OutputImageDimensionality == 3)
                     {
-                        Star TiltSeriesTable = ConstructSubvolumeOutputTable(tiltSeries: tiltSeries,
-                                                                            xyz: tsParticleXyzAngstroms,
-                                                                            eulerAngles: tsParticleRotTiltPsi,
-                                                                            inputHasEulerAngles: inputHasEulerAngles,
-                                                                            outputPixelSize: cli.OutputPixelSize,
-                                                                            relativeToParticleStarFile: cli.OutputPathsRelativeToStarFile,
-                                                                            particleStarFile: cli.OutputStarFile,
-                                                                            additionalColumns: tsAdditionalColumns);
-                        OutputStarTables.Add(tiltSeries.Name, TiltSeriesTable);
+                        Star TiltSeriesTable = ParticleSeriesStar.SubvolumeTable(series: tiltSeries,
+                                                                                positionsAngstrom: tsParticleXyzAngstroms,
+                                                                                angles: tsParticleRotTiltPsi,
+                                                                                includeAngles: inputHasEulerAngles,
+                                                                                outputPixelSize: cli.OutputPixelSize,
+                                                                                pathsRelativeToFolder: cli.OutputPathsRelativeToStarFile ?
+                                                                                                           Path.GetDirectoryName(cli.OutputStarFile) :
+                                                                                                           Directory.GetCurrentDirectory(),
+                                                                                additionalColumns: tsAdditionalColumns);
+                        SubvolumeTables.Add(tiltSeries.Name, TiltSeriesTable);
                     }
                     else // OutputImageDimensionality == 2
                     {
@@ -373,37 +374,12 @@ namespace WarpTools.Commands
                         if (cli.DontPremultiply)
                             ExtractionSnapshots.Add(ParticleSeriesExportManifest.SidecarPath(TempTiltSeriesParticleStarPath));
 
-                        // generate necessary metadata for particles.star
-                        Star ParticleTable = Construct2DParticleTable(tempParticleStarPath: TempTiltSeriesParticleStarPath,
-                                                                      opticsGroup: opticsGroup);
-
-                        if (tsAdditionalColumns != null)
-                            foreach (var pair in tsAdditionalColumns)
-                                if (!ParticleTable.HasColumn(pair.Key))
-                                    ParticleTable.AddColumn(pair.Key, pair.Value);
-                        if (ParticleTable.HasColumn("rlnCtfDataAreCtfPremultiplied"))
-                            ParticleTable.ModifyAllValuesInColumn("rlnCtfDataAreCtfPremultiplied",
-                                                                  v => cli.DontPremultiply ? "0" : "1");
-                        Star ParticleOpticsTable = Construct2DOpticsTable(tiltSeries: tiltSeries,
-                                                                          tiltSeriesPixelSize: (float)cli.Options.Import.PixelSize,
-                                                                          downsamplingFactor: (float)ExportOptions.DownsampleFactor,
-                                                                          boxSize: ExportOptions.BoxSize,
-                                                                          opticsGroup: opticsGroup,
-                                                                          premultiplied: !cli.DontPremultiply);
-
-                        // generate necessary metadata for tomograms.star
-                        Star TomogramsGeneralTable = Construct2DTomogramStarGeneralTable(tiltSeries: tiltSeries,
-                                                                                         exportOptions: ExportOptions,
-                                                                                         opticsGroup: opticsGroup);
-                        Star TomogramsTiltSeriesTable = Construct2DTomogramStarTiltSeriesTable(tiltSeries: tiltSeries,
-                                                                                               exportOptions: ExportOptions,
-                                                                                               opticsGroup: opticsGroup);
-
-                        // store per tilt-series metadata in dictionary
-                        OutputStarTables.Add(tiltSeries.RootName + "_particles", ParticleTable);
-                        OutputStarTables.Add(tiltSeries.RootName + "_optics", ParticleOpticsTable);
-                        OutputStarTables.Add(tiltSeries.RootName + "_tomograms_global", TomogramsGeneralTable);
-                        OutputStarTables.Add(tiltSeries.RootName + "_tomograms_tiltseries", TomogramsTiltSeriesTable);
+                        ParticleSeriesTables.Add(tiltSeries.RootName, new ParticleSeriesTables(
+                            RootName: tiltSeries.RootName,
+                            Particles: ParticleSeriesStar.ParticleTable(TempTiltSeriesParticleStarPath, ExportOptions, opticsGroup, tsAdditionalColumns),
+                            Optics: ParticleSeriesStar.OpticsTable(tiltSeries, ExportOptions, opticsGroup),
+                            TomogramGeneral: ParticleSeriesStar.TomogramGeneralTable(tiltSeries, ExportOptions, opticsGroup),
+                            TomogramTiltSeries: ParticleSeriesStar.TomogramTiltSeriesTable(tiltSeries, ExportOptions)));
                     }
 
                     // Add particle count so it makes it into processed_items.json
@@ -414,13 +390,13 @@ namespace WarpTools.Commands
 
             #region Write output metadata
 
-            WriteOutputStarFile(perTiltSeriesTables: OutputStarTables,
-                                particleStarPath: cli.OutputStarFile,
-                                outputDimensionality: OutputImageDimensionality,
-                                maxMissingTilts: cli.MaxMissingTilts,
-                                pathsRelativeTo: cli.OutputPathsRelativeToStarFile ?
-                                                     Path.GetFullPath(cli.OutputStarFile) :
-                                                     Directory.GetCurrentDirectory());
+            if (OutputImageDimensionality == 3)
+                ParticleSeriesStar.Write3D(SubvolumeTables.Values, cli.OutputStarFile);
+            else
+                ParticleSeriesStar.Write2D(ParticleSeriesTables.Values,
+                                           particleStarPath: cli.OutputStarFile,
+                                           maxMissingTilts: cli.MaxMissingTilts,
+                                           pathsRelativeTo: PathsRelativeTo);
 
             if (OutputImageDimensionality == 2 && cli.DontPremultiply)
                 ParticleSeriesExportManifest.WriteCombined(cli.OutputStarFile, ExtractionSnapshots, ExportOptions);
@@ -704,499 +680,6 @@ namespace WarpTools.Commands
             for (int r = 0; r < star.RowCount; r++)
                 rotTiltPsi[r] = new float3(x: rot[r], y: tilt[r], z: psi[r]);
             return rotTiltPsi;
-        }
-
-        private string GetOutputImagePath(TiltSeries tiltSeries,
-                                          int particleIndex,
-                                          float pixelSize,
-                                          string suffix,
-                                          bool relativeToParticleStarFile, // default is relative to working directory 
-                                          string? particleStarFilePath)
-        {
-            string path = Path.Combine(
-                                       tiltSeries.SubtomoDir,
-                                       $"{tiltSeries.RootName}{suffix}_{particleIndex:D7}_{pixelSize:F2}A.mrc"
-                                      );
-
-            if (relativeToParticleStarFile)
-            {
-                path = Helper.MakePathRelativeTo(path, Path.GetDirectoryName(particleStarFilePath));
-            }
-            else // relative to current working directory
-            {
-                path = Helper.MakePathRelativeTo(path, Directory.GetCurrentDirectory());
-            }
-
-            path = path.Replace(oldValue: "\\", newValue: "/");
-
-            return path;
-        }
-
-        private string GetOutputCTFPath(
-            TiltSeries tiltSeries,
-            int particleIndex,
-            float pixelSize,
-            string suffix,
-            bool relativeToParticleStarFile, // default is relative to working directory 
-            string? particleStarFilePath
-        )
-        {
-            string path = Path.Combine(tiltSeries.SubtomoDir,
-                                       $"{tiltSeries.RootName}{suffix}_{particleIndex:D7}_ctf_{pixelSize:F2}A.mrc");
-
-            if (relativeToParticleStarFile)
-            {
-                path = Helper.MakePathRelativeTo(path, Path.GetDirectoryName(particleStarFilePath));
-            }
-            else // relative to current working directory
-            {
-                path = Helper.MakePathRelativeTo(path, Directory.GetCurrentDirectory());
-            }
-
-            return path;
-        }
-
-        private Star ConstructSubvolumeOutputTable(
-            TiltSeries tiltSeries,
-            float3[] xyz,
-            float3[] eulerAngles,
-            bool inputHasEulerAngles,
-            float outputPixelSize,
-            bool relativeToParticleStarFile, // default is relative to working directory
-            string? particleStarFile,
-            Dictionary<string, string[]> additionalColumns
-        )
-        {
-            int nParticles = xyz.Length;
-            string[] particleCoordinateX = new string[nParticles];
-            string[] particleCoordinateY = new string[nParticles];
-            string[] particleCoordinateZ = new string[nParticles];
-            string[] particleAngleRot = new string[nParticles];
-            string[] particleAngleTilt = new string[nParticles];
-            string[] particleAnglePsi = new string[nParticles];
-            string[] tsIdentifier = new string[nParticles];
-            string[] particleMagnification = new string[nParticles];
-            string[] particleDetectorPixelSize = new string[nParticles];
-            string[] particleResolutionEstimate = new string[nParticles];
-            string[] particleImageFilePaths = new string[nParticles];
-            string[] particleCtfFilePaths = new string[nParticles];
-            string[] particlePixelSize = new string[nParticles];
-            string[] particleCtfVoltage = new string[nParticles];
-            string[] particleCtfSphericalAberration = new string[nParticles];
-
-            for (int i = 0; i < nParticles; i++)
-            {
-                particleCoordinateX[i] =
-                    FormattableString.Invariant($"{xyz[i].X / outputPixelSize:F3}");
-                particleCoordinateY[i] =
-                    FormattableString.Invariant($"{xyz[i].Y / outputPixelSize:F3}");
-                particleCoordinateZ[i] =
-                    FormattableString.Invariant($"{xyz[i].Z / outputPixelSize:F3}");
-                particleAngleRot[i] =
-                    FormattableString.Invariant($"{eulerAngles[i].X}");
-                particleAngleTilt[i] =
-                    FormattableString.Invariant($"{eulerAngles[i].Y}");
-                particleAnglePsi[i] =
-                    FormattableString.Invariant($"{eulerAngles[i].Z}");
-                tsIdentifier[i] = tiltSeries.Name;
-                particleMagnification[i] = "10000.0";
-                particleDetectorPixelSize[i] =
-                    FormattableString.Invariant($"{outputPixelSize:F5}");
-                particleResolutionEstimate[i] =
-                    FormattableString.Invariant($"{tiltSeries.CTFResolutionEstimate}");
-                particleImageFilePaths[i] = GetOutputImagePath(
-                                                               tiltSeries,
-                                                               particleIndex: i,
-                                                               pixelSize: outputPixelSize,
-                                                               suffix: "",
-                                                               relativeToParticleStarFile: relativeToParticleStarFile,
-                                                               particleStarFilePath: particleStarFile
-                                                              );
-                particleCtfFilePaths[i] = GetOutputCTFPath(
-                                                           tiltSeries,
-                                                           particleIndex: i,
-                                                           pixelSize: outputPixelSize,
-                                                           suffix: "",
-                                                           relativeToParticleStarFile: relativeToParticleStarFile,
-                                                           particleStarFilePath: particleStarFile
-                                                          );
-                particlePixelSize[i] =
-                    FormattableString.Invariant($"{outputPixelSize:F5}");
-                particleCtfVoltage[i] =
-                    FormattableString.Invariant($"{tiltSeries.CTF.Voltage:F3}");
-                particleCtfSphericalAberration[i] =
-                    FormattableString.Invariant($"{tiltSeries.CTF.Cs:F3}");
-            }
-
-            string[] columnNames = new string[]
-            {
-                "rlnCoordinateX",
-                "rlnCoordinateY",
-                "rlnCoordinateZ",
-                "rlnAngleRot",
-                "rlnAngleTilt",
-                "rlnAnglePsi",
-                "rlnMicrographName",
-                "rlnMagnification",
-                "rlnDetectorPixelSize",
-                "rlnCtfMaxResolution",
-                "rlnImageName",
-                "rlnCtfImage",
-                "rlnPixelSize",
-                "rlnVoltage",
-                "rlnSphericalAberration",
-            };
-
-            string[][] columns = new string[][]
-            {
-                particleCoordinateX,
-                particleCoordinateY,
-                particleCoordinateZ,
-                particleAngleRot,
-                particleAngleTilt,
-                particleAnglePsi,
-                tsIdentifier,
-                particleMagnification,
-                particleDetectorPixelSize,
-                particleResolutionEstimate,
-                particleImageFilePaths,
-                particleCtfFilePaths,
-                particlePixelSize,
-                particleCtfVoltage,
-                particleCtfSphericalAberration,
-            };
-
-            Star table = new Star(columns, columnNames);
-            if (inputHasEulerAngles == false)
-            {
-                table.RemoveColumn("rlnAngleRot");
-                table.RemoveColumn("rlnAngleTilt");
-                table.RemoveColumn("rlnAnglePsi");
-            }
-
-            if (additionalColumns != null)
-                foreach (var pair in additionalColumns)
-                    if (!table.HasColumn(pair.Key))
-                        table.AddColumn(pair.Key, pair.Value);
-
-            return table;
-        }
-
-        private Star Construct2DOpticsTable(
-            TiltSeries tiltSeries,
-            float tiltSeriesPixelSize,
-            float downsamplingFactor,
-            int boxSize,
-            int opticsGroup,
-            bool premultiplied = true
-        )
-        {
-            // The exported particle stacks define a virtual tomogram sampled at
-            // the particle pixel size. This keeps legacy rlnCoordinateX/Y/Z in
-            // particle pixels while giving RELION the correct physical scale for
-            // its per-particle depth-defocus calculation.
-            float particlePixelSize = tiltSeriesPixelSize * downsamplingFactor;
-
-            string[] columnNames = new string[]
-            {
-                "rlnOpticsGroup",
-                "rlnOpticsGroupName",
-                "rlnSphericalAberration",
-                "rlnVoltage",
-                "rlnTomoTiltSeriesPixelSize",
-                "rlnCtfDataAreCtfPremultiplied",
-                "rlnImageDimensionality",
-                "rlnTomoSubtomogramBinning",
-                "rlnImagePixelSize",
-                "rlnImageSize",
-                "rlnAmplitudeContrast"
-            };
-            string[][] columns = new string[][]
-            {
-                new string[] { $"{opticsGroup}" },
-                new string[] { $"opticsGroup{opticsGroup}" },
-                new string[] { FormattableString.Invariant($"{tiltSeries.CTF.Cs:F3}") },
-                new string[]
-                    { FormattableString.Invariant($"{tiltSeries.CTF.Voltage:F3}") },
-                new string[]
-                    { FormattableString.Invariant($"{particlePixelSize:F5}") },
-                new string[] { premultiplied ? "1" : "0" },
-                new string[] { "2" },
-                new string[] { "1.00000" },
-                new string[]
-                {
-                    FormattableString.Invariant($"{particlePixelSize:F5}")
-                },
-                new string[] { FormattableString.Invariant($"{boxSize}") },
-                new string[]
-                    { FormattableString.Invariant($"{tiltSeries.CTF.Amplitude:F3}") },
-            };
-            return new Star(columns, columnNames);
-        }
-
-        private Star Construct2DParticleTable(string tempParticleStarPath,
-                                              int opticsGroup)
-        {
-            Star ParticleTable = new Star(tempParticleStarPath);
-            ParticleTable.ModifyAllValuesInColumn("rlnOpticsGroup",
-                                                  v => $"{opticsGroup}");
-            return ParticleTable;
-        }
-
-        private Star Construct2DTomogramStarGeneralTable(
-            TiltSeries tiltSeries,
-            ProcessingOptionsTomoSubReconstruction exportOptions,
-            int opticsGroup
-        )
-        {
-            Star GeneralTable = new Star(new string[]
-            {
-                "rlnTomoName",
-                "rlnTomoTiltSeriesName",
-                "rlnTomoFrameCount",
-                "rlnTomoSizeX",
-                "rlnTomoSizeY",
-                "rlnTomoSizeZ",
-                "rlnTomoHand",
-                "rlnOpticsGroupName",
-                "rlnTomoTiltSeriesPixelSize",
-                "rlnVoltage",
-                "rlnSphericalAberration",
-                "rlnAmplitudeContrast",
-                "rlnTomoImportFractionalDose"
-            });
-
-            List<int> UsedTilts = exportOptions.DoLimitDose ? tiltSeries.IndicesSortedDose.Take(exportOptions.NTilts).ToList() : tiltSeries.IndicesSortedDose.ToList();
-            float TiltDose;
-            if (UsedTilts.Count > 1)
-            {
-                // Normal case - calculate dose difference between first two tilts
-                TiltDose = tiltSeries.Dose[UsedTilts[1]] - tiltSeries.Dose[UsedTilts[0]];
-            }
-            else
-            {
-                // Single tilt case - use a default value or the dose of the single tilt
-                TiltDose = tiltSeries.Dose[UsedTilts[0]]; // Or another appropriate value
-            }
-
-            UsedTilts.Sort();
-
-            tiltSeries.VolumeDimensionsPhysical = exportOptions.DimensionsPhysical;
-            float particlePixelSize = (float)exportOptions.BinnedPixelSizeMean;
-            int3 virtualTomogramDimensions = RelionParticleSeriesExport.GetVirtualTomogramDimensions(
-                exportOptions.DimensionsPhysical,
-                particlePixelSize);
-
-            GeneralTable.AddRow(new string[]
-            {
-                tiltSeries.RootName + ".tomostar",
-                "dummy.mrc", //series.RootName + ".mrc",
-                UsedTilts.Count.ToString(),
-                virtualTomogramDimensions.X.ToString(CultureInfo.InvariantCulture),
-                virtualTomogramDimensions.Y.ToString(CultureInfo.InvariantCulture),
-                virtualTomogramDimensions.Z.ToString(CultureInfo.InvariantCulture),
-                RelionParticleSeriesExport.GetRelionHand(tiltSeries.AreAnglesInverted)
-                                          .ToString("F1", CultureInfo.InvariantCulture),
-                $"opticsGroup{opticsGroup}",
-                particlePixelSize.ToString("F5", CultureInfo.InvariantCulture),
-                tiltSeries.CTF.Voltage.ToString("F3", CultureInfo.InvariantCulture),
-                tiltSeries.CTF.Cs.ToString("F3", CultureInfo.InvariantCulture),
-                tiltSeries.CTF.Amplitude.ToString("F3", CultureInfo.InvariantCulture),
-                TiltDose.ToString("F3", CultureInfo.InvariantCulture)
-            });
-            return GeneralTable;
-        }
-
-        private Star Construct2DTomogramStarTiltSeriesTable(
-            TiltSeries tiltSeries,
-            ProcessingOptionsTomoSubReconstruction exportOptions,
-            int opticsGroup
-        )
-        {
-            Star TiltSeriesTable = new Star(new string[]
-            {
-                "rlnTomoProjX",
-                "rlnTomoProjY",
-                "rlnTomoProjZ",
-                "rlnTomoProjW",
-                "rlnDefocusU",
-                "rlnDefocusV",
-                "rlnDefocusAngle",
-                "rlnPhaseShift",
-                "rlnCtfScalefactor",
-                "rlnMicrographPreExposure"
-            });
-            List<int> UsedTilts = exportOptions.DoLimitDose ? tiltSeries.IndicesSortedDose.Take(exportOptions.NTilts).ToList() : tiltSeries.IndicesSortedDose.ToList();
-            UsedTilts.Sort();
-            float3[] TiltAngles =
-                tiltSeries.GetAngleInAllTilts(
-                                              tiltSeries.VolumeDimensionsPhysical * 0.5f);
-            foreach (var i in UsedTilts)
-            {
-                Matrix3 M = Matrix3.Euler(TiltAngles[i]);
-                float3 ImageCoords = tiltSeries.GetPositionsInOneTilt(
-                                                                      coords: new[] { tiltSeries.VolumeDimensionsPhysical * 0.5f },
-                                                                      tiltID: i
-                                                                     ).First();
-                CTF TiltCTF = tiltSeries.GetCTFParamsForOneTilt(
-                                                                pixelSize: (float)exportOptions.PixelSize,
-                                                                defoci: new[] { ImageCoords.Z },
-                                                                coords: new[] { ImageCoords },
-                                                                tiltID: i,
-                                                                weighted: true
-                                                               ).First();
-
-                TiltSeriesTable.AddRow(new string[]
-                {
-                    $"[{M.M11},{M.M12},{M.M13},0]",
-                    $"[{M.M21},{M.M22},{M.M23},0]",
-                    $"[{M.M31},{M.M32},{M.M33},0]",
-                    "[0,0,0,1]",
-                    ((TiltCTF.Defocus + TiltCTF.DefocusDelta / 2) * 1e4M).ToString("F1",
-                                                                                   CultureInfo.InvariantCulture),
-                    ((TiltCTF.Defocus - TiltCTF.DefocusDelta / 2) * 1e4M).ToString("F1",
-                                                                                   CultureInfo.InvariantCulture),
-                    TiltCTF.DefocusAngle.ToString("F3", CultureInfo.InvariantCulture),
-                    RelionParticleSeriesExport.GetPhaseShiftDegrees(TiltCTF.PhaseShift)
-                                              .ToString("F3", CultureInfo.InvariantCulture),
-                    TiltCTF.Scale.ToString("F3", CultureInfo.InvariantCulture),
-                    tiltSeries.Dose[i].ToString("F3", CultureInfo.InvariantCulture)
-                });
-            }
-
-            return TiltSeriesTable;
-        }
-
-        private void WriteDummyTiltSeries(string path)
-        {
-            int3 dims = new int3(2, 2, 2);
-            Image dummyImage =
-                new Image(dims, isft: false, iscomplex: false);
-            dummyImage.WriteMRC16b(path);
-        }
-
-        private void WriteOutputStarFile(Dictionary<string, Star> perTiltSeriesTables,
-                                         string particleStarPath,
-                                         int outputDimensionality,
-                                         int maxMissingTilts,
-                                         string pathsRelativeTo)
-        {
-            string particleStarDirectory = Path.GetDirectoryName(Path.GetFullPath(particleStarPath));
-            Directory.CreateDirectory(particleStarDirectory);
-
-            if (perTiltSeriesTables.Count == 0)
-            {
-                throw new InvalidOperationException(
-                                                    "No particles to write out. Check that rlnMicrographName entries match tomostar file for each tilt series.");
-            }
-
-            if (outputDimensionality == 2)
-            {
-                #region combine info and write out particles.star
-
-                Star table2DMode =
-                    new StarParameters(new[] { "rlnTomoSubTomosAre2DStacks" },
-                                       new[] { "1" });
-                Star tableOpticsCombined = new Star(perTiltSeriesTables.Where(
-                                                                              kvp => kvp.Key.EndsWith("_optics")
-                                                                             ).ToDictionary(
-                                                                                            kvp => kvp.Key, kvp => kvp.Value
-                                                                                           ).Values.ToArray()
-                                                   );
-                Star tableParticles = new Star(perTiltSeriesTables.Where(
-                                                                         kvp => kvp.Key.EndsWith("_particles")
-                                                                        ).ToDictionary(
-                                                                                       kvp => kvp.Key, kvp => kvp.Value
-                                                                                      ).Values.ToArray()
-                                              );
-
-                // filter to remove particles not visible in more than --max_missing_tilts
-                // c.f. https://github.com/warpem/warp/issues/243
-                int nParticlesBeforeFiltering = tableParticles.RowCount;
-                tableParticles.RemoveRowsWhere(
-                                               columnName: "rlnTomoVisibleFrames",
-                                               match: s =>
-                                               {
-                                                   int[] visibility = s
-                                                                      .Trim('[', ']')
-                                                                      .Split(',')
-                                                                      .Select(int.Parse)
-                                                                      .ToArray();
-                                                   int nVisible = visibility.Count(value => value != 0);
-                                                   int nMissing = visibility.Length - nVisible;
-                                                   return nVisible == 0 || nMissing > maxMissingTilts;
-                                               }
-                                              );
-                int nParticlesAfterFiltering = tableParticles.RowCount;
-                if (Helper.IsDebug)
-                    Console.WriteLine($"{nParticlesBeforeFiltering} -> {nParticlesAfterFiltering} particles after removing particles not visible in more than {maxMissingTilts} tilt images");
-
-                // write file
-                Star.SaveMultitable(
-                                    particleStarPath, new Dictionary<string, Star>()
-                                    {
-                                        { "general", table2DMode },
-                                        { "optics", tableOpticsCombined },
-                                        { "particles", tableParticles }
-                                    }
-                                   );
-
-                #endregion
-
-                #region combine info and write out tomograms.star
-
-                // construct global table
-                Star tomogramsTableGlobalCombined = new Star(perTiltSeriesTables.Where(kvp => kvp.Key.EndsWith("_tomograms_global"))
-                                                                                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value).Values.ToArray());
-                string dummyTiltSeriesPath = Helper.PathCombine(particleStarDirectory, "dummy_tiltseries.mrc");
-                WriteDummyTiltSeries(path: dummyTiltSeriesPath);
-                tomogramsTableGlobalCombined.ModifyAllValuesInColumn(columnName: "rlnTomoTiltSeriesName",
-                                                                     f: v => Helper.MakePathRelativeTo(dummyTiltSeriesPath,
-                                                                                                       pathsRelativeTo));
-
-                // get per tilt-series tables
-                string tiltSeriesTableSuffix = "_tomograms_tiltseries";
-                var tomogramsTiltSeriesTables = perTiltSeriesTables.Where(kvp => kvp.Key.EndsWith(tiltSeriesTableSuffix))
-                                                                   .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-
-                // combine all and write out tomograms.star
-                Dictionary<string, Star> tomogramStarDict =
-                    new Dictionary<string, Star>()
-                    {
-                        { "global", tomogramsTableGlobalCombined },
-                    };
-                foreach (var kvp in tomogramsTiltSeriesTables)
-                {
-                    string rootName = kvp.Key.Substring(0, kvp.Key.Length - tiltSeriesTableSuffix.Length);
-                    tomogramStarDict.Add(rootName + ".tomostar", kvp.Value);
-                }
-
-                string tomogramsStarPath = Path.Combine(Helper.PathToFolder(particleStarPath),
-                                                        Helper.PathToName(particleStarPath) + "_tomograms.star");
-                Star.SaveMultitable(tomogramsStarPath, tomogramStarDict);
-
-                #endregion
-
-                #region write optimisation set
-
-                string particleFile = Helper.MakePathRelativeTo(particleStarPath, pathsRelativeTo);
-                string tomogramsFile = Helper.MakePathRelativeTo(tomogramsStarPath, pathsRelativeTo);
-                string optimisationSetPath = Path.Combine(particleStarDirectory,
-                                                          Helper.PathToName(particleStarPath) + "_optimisation_set.star");
-                string contents = "data_\n" +
-                                  "\n" +
-                                  $"_rlnTomoParticlesFile   {particleFile}\n" +
-                                  $"_rlnTomoTomogramsFile   {tomogramsFile}\n";
-                File.WriteAllText(path: optimisationSetPath, contents: contents);
-
-                #endregion
-
-            }
-            else if (outputDimensionality == 3)
-            {
-                Star combinedTable = new Star(perTiltSeriesTables.Values.ToArray());
-                combinedTable.Save(particleStarPath);
-            }
         }
     }
 }
