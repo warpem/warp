@@ -294,8 +294,11 @@ public sealed class DefocusHandEstimateTests : IDisposable
             SynthesizeDefocus(series, movies, inverted, volume);
             var estimate = DefocusHandEstimate.Fit([DefocusHandMeasurement.Measure(series, movies, volume)]);
 
+            // The depth change alone: GetPositionInAllTilts adds the series' own defocus at each position, which the
+            // synthetic series scrambles, so it gets a uniform one here.
             series.AreAnglesInverted = false;
             series.VolumeDimensionsPhysical = volume;
+            series.GridCTFDefocus = new CubicGrid(new int3(1, 1, series.NTilts), Enumerable.Repeat(2.5f, series.NTilts).ToArray());
             float3[] left = series.GetPositionInAllTilts(new float3(0, volume.Y / 2, volume.Z / 2));
             float3[] right = series.GetPositionInAllTilts(new float3(volume.X, volume.Y / 2, volume.Z / 2));
             float[] measured = new float[series.NTilts], assumed = new float[series.NTilts];
