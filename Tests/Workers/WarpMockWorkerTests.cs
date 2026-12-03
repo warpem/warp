@@ -117,6 +117,40 @@ public sealed class WarpMockWorkerTests : IDisposable
     }
 
     [Fact]
+    public void TomogramDenoiserTrainingWritesAMarkerModelAndFailsWithoutHalfTomograms()
+    {
+        Directory.CreateDirectory(root);
+        string series=Path.Combine(root,"tsA.tomostar"),model=Path.Combine(root,"models","tomo.pt");
+        new Star(new[]{new[]{"frames/a.tif","frames/b.tif"},new[]{"-3.00","3.00"},new[]{"85.000","85.000"},new[]{"0","3"}},"wrpMovieName","wrpAngleTilt","wrpAxisAngle","wrpDose").Save(series);
+        foreach(string half in new[]{"odd","even"})
+        {
+            string path=Path.Combine(root,"reconstruction",half,"tsA_10.00Apx.mrc");Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            IOHelper.WriteMapFloat(path,new HeaderMRC{Dimensions=new int3(96,80,72),PixelSize=new float3(10)},new float[96*80*72]);
+        }
+
+        RunTask("pretrained",[WorkerCommands.TrainTomoDenoiser([series],10M,model,TomoDenoising.PretrainedModel,250,TomoDenoiserArchitecture.Mini)]);
+        using(var marker=JsonDocument.Parse(File.ReadAllText(model)))
+        {
+            Assert.Equal("warpworker2-mock-denoiser",marker.RootElement.GetProperty("format").GetString());
+            Assert.Equal(250,marker.RootElement.GetProperty("iterations").GetInt32());
+            Assert.Equal(1,marker.RootElement.GetProperty("depth").GetInt32());
+            Assert.False(marker.RootElement.GetProperty("progressiveDepth").GetBoolean());
+            Assert.Equal(64,marker.RootElement.GetProperty("maxWidth").GetInt32());
+        }
+        Assert.False(File.Exists(TrainingProgress.PathFor(model)));
+        // A session's next round starts from its last model.
+        string next=Path.Combine(root,"models","tomo-2.pt");
+        RunTask("fine-tune",[WorkerCommands.TrainTomoDenoiser([series],10M,next,model,100,TomoDenoiserArchitecture.Mini)]);
+        Assert.True(File.Exists(next));
+
+        var layout=new QueueLayout(Path.Combine(root,"tasks"));var queue=new TaskQueue(layout);
+        var missing=new TaskItem{TaskId="no-halves",Main=[WorkerCommands.TrainTomoDenoiser([series],12M,Path.Combine(root,"models","none.pt"),"",100,TomoDenoiserArchitecture.Mini)]};
+        missing.ComputeInitFingerprint();queue.Enqueue(missing);RunWorker(layout.Root);
+        Assert.Contains("Half-tomogram not found",File.ReadAllText(Path.Combine(layout.Failed,"no-halves.json")));
+        Assert.False(File.Exists(Path.Combine(root,"models","none.pt")));
+    }
+
+    [Fact]
     public void FailedTaskRecordsHowManyCommandsCompleted()
     {
         Directory.CreateDirectory(root);

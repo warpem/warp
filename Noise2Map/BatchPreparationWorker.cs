@@ -120,44 +120,36 @@ namespace Noise2Map
             {
                 int poolIndex = shuffledMapIDs[m];
 
-                // Get maps from pool (thread-safe)
-                context.MapPool.GetMap(poolIndex, out Image map1, out Image map2, out Image mapCTF);
-
-                int3 dimsMap = map1.Dims;
-                int3 margin = dim / 2;
-                float3[] position = GenerateRandomPositions(dimsMap, margin);
-                float3[] angle = GenerateRandomAngles();
-
-                // Extract from map1
-                lock (map1)  // Thread-safe access to shared map data
+                // The map stays in the pool while it is used (thread-safe)
+                context.MapPool.WithMap(poolIndex, (map1, map2, mapCTF) =>
                 {
+                    int3 dimsMap = map1.Dims;
+                    int3 margin = dim / 2;
+                    float3[] position = GenerateRandomPositions(dimsMap, margin);
+                    float3[] angle = GenerateRandomAngles();
+
+                    // Extract from map1
                     GPU.CreateTexture3D(map1.GetDevice(Intent.Read), map1.Dims, texture1, textureArray1, true);
 
                     GPU.Rotate3DExtractAt(texture1[0], map1.Dims, extractedSource[m].GetDevice(Intent.Write),
                                          dim, Helper.ToInterleaved(angle), Helper.ToInterleaved(position), (uint)mapSamples);
 
                     GPU.DestroyTexture(texture1[0], textureArray1[0]);
-                }
 
-                // Extract from map2
-                lock (map2)  // Thread-safe access to shared map data
-                {
+                    // Extract from map2
                     GPU.CreateTexture3D(map2.GetDevice(Intent.Read), map2.Dims, texture2, textureArray2, true);
 
                     GPU.Rotate3DExtractAt(texture2[0], map2.Dims, extractedTarget[m].GetDevice(Intent.Write),
                                          dim, Helper.ToInterleaved(angle), Helper.ToInterleaved(position), (uint)mapSamples);
 
                     GPU.DestroyTexture(texture2[0], textureArray2[0]);
-                }
 
-                // Copy CTF
-                lock (mapCTF)  // Thread-safe access to shared CTF data
-                {
+                    // Copy CTF
                     for (int i = 0; i < mapSamples; i++)
                         GPU.CopyDeviceToDevice(mapCTF.GetDevice(Intent.Read),
                                               extractedCTF[m].GetDeviceSlice(i * dim2.Z, Intent.Write),
                                               mapCTF.ElementsReal);
-                }
+                });
             }
         }
 

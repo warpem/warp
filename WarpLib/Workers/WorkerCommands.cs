@@ -164,9 +164,25 @@ namespace Warp.Workers
             string path, ProcessingOptionsTomoAutoLevel options) =>
             new(WorkerCommandNames.TomoAutoLevel, path, options);
 
+        /// <summary>Loads a <see cref="TomoDenoiserArchitecture.Default"/> tomogram denoiser.</summary>
         public static NamedSerializableObject LoadTomoDenoiser(
             string path, int3 windowSize, int batchSize) =>
             new(WorkerCommandNames.LoadTomoDenoiser, path, windowSize, batchSize);
+
+        /// <summary>Loads a tomogram denoiser of the given architecture; <paramref name="path"/> may be <see cref="TomoDenoising.PretrainedModel"/>.</summary>
+        public static NamedSerializableObject LoadTomoDenoiser(
+            string path, int3 windowSize, int batchSize, TomoDenoiserArchitecture architecture) =>
+            new(WorkerCommandNames.LoadTomoDenoiser, path, windowSize, batchSize,
+                architecture.Depth, architecture.ProgressiveDepth, architecture.MaxWidth);
+
+        /// <summary>
+        /// Trains a tomogram denoiser on the series' half-tomograms (<see cref="TomoDenoising.Train"/>). <paramref name="previousModel"/>:
+        /// a model to start from, <see cref="TomoDenoising.PretrainedModel"/>, or empty for random weights.
+        /// </summary>
+        public static NamedSerializableObject TrainTomoDenoiser(
+            string[] seriesPaths, decimal pixelSize, string modelOutput, string previousModel, int iterations, TomoDenoiserArchitecture architecture) =>
+            new(WorkerCommandNames.TrainTomoDenoiser, seriesPaths, pixelSize, modelOutput, previousModel ?? "", iterations,
+                architecture.Depth, architecture.ProgressiveDepth, architecture.MaxWidth);
 
         public static NamedSerializableObject TomoDenoise(
             string path, ProcessingOptionsTomoDenoise options) =>
@@ -281,6 +297,7 @@ namespace Warp.Workers
         public const string TomoAutoLevel = "TomoAutoLevel";
         public const string LoadTomoDenoiser = "LoadTomoDenoiser";
         public const string TomoDenoise = "TomoDenoise";
+        public const string TrainTomoDenoiser = "TrainTomoDenoiser";
         public const string TomoPeakAlign = "TomoPeakAlign";
         public const string TomoExportParticleSubtomos = "TomoExportParticleSubtomos";
         public const string TomoExportParticleSeries = "TomoExportParticleSeries";
