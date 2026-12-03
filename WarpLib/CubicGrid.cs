@@ -19,6 +19,8 @@ namespace Warp
         public readonly float3 Margins = new float3(0);
         public float[] Values;
         private IntPtr Einspline = IntPtr.Zero;
+        // The same spline evaluated in managed code, where the native library cannot be loaded.
+        private ManagedEinspline Managed;
         
         private static readonly bool CanUseEinspline;
 
@@ -90,8 +92,7 @@ namespace Warp
                         Values[(z * Dimensions.Y + y) * Dimensions.X + x] = Value;
                     }
 
-            if (CanUseEinspline)
-                Einspline = MakeEinspline(Values, Dimensions, Margins);
+            MakeSpline();
         }
 
         public CubicGrid(int3 dimensions)
@@ -122,8 +123,7 @@ namespace Warp
             Values = new float[dimensions.Elements()];
             Array.Copy(values, Values, (int)Dimensions.Elements());
 
-            if (CanUseEinspline)
-                Einspline = MakeEinspline(Values, Dimensions, Margins);
+            MakeSpline();
         }
 
         public CubicGrid(int3 dimensions, float[] values, float3 margins)
@@ -136,8 +136,7 @@ namespace Warp
             Values = new float[dimensions.Elements()];
             Array.Copy(values, Values, (int)Dimensions.Elements());
 
-            if (CanUseEinspline)
-                Einspline = MakeEinspline(Values, Dimensions, Margins);
+            MakeSpline();
         }
 
         ~CubicGrid()
@@ -147,6 +146,13 @@ namespace Warp
 
         public float[] GetInterpolated(float3[] coords)
         {
+            if (Managed != null)
+            {
+                float[] Evaluated = new float[coords.Length];
+                for (int i = 0; i < coords.Length; i++)
+                    Evaluated[i] = Managed.Evaluate(coords[i]);
+                return Evaluated;
+            }
             if (Einspline == IntPtr.Zero || DimensionSet == DimensionSets.None)
                 return Helper.ArrayOfConstant(Values[0], coords.Length);
 
@@ -185,6 +191,12 @@ namespace Warp
 
         public Span<float> GetInterpolated(Span<float3> coords, Span<float> result)
         {
+            if (Managed != null)
+            {
+                for (int i = 0; i < coords.Length; i++)
+                    result[i] = Managed.Evaluate(coords[i]);
+                return result;
+            }
             if (Einspline == IntPtr.Zero || DimensionSet == DimensionSets.None)
             {
                 for (int i = 0; i < result.Length; i++)
@@ -238,6 +250,8 @@ namespace Warp
             gradient = new float3(0);
             if (DimensionSet == DimensionSets.None)
                 return Values[0];
+            if (Managed != null)
+                return Managed.EvaluateWithGradient(coords, out gradient);
             if (Einspline == IntPtr.Zero)
                 throw new InvalidOperationException("Analytic cubic-grid gradients require an initialized native einspline.");
 
@@ -405,6 +419,14 @@ namespace Warp
                 CPU.DestroyEinspline(Einspline);
                 Einspline = IntPtr.Zero;
             }
+        }
+
+        private void MakeSpline()
+        {
+            if (CanUseEinspline)
+                Einspline = MakeEinspline(Values, Dimensions, Margins);
+            else if (DimensionSet != DimensionSets.None)
+                Managed = new ManagedEinspline(Values, Dimensions, DimensionSet, Margins);
         }
 
         public void Save(XmlTextWriter writer)
