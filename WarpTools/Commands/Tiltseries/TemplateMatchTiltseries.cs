@@ -229,50 +229,6 @@ namespace WarpTools.Commands
 
             #endregion
 
-            #region Create processing options
-
-            Options.Tasks.TomoFullReconstructPixel = (decimal)CLI.TomoAngPix;
-
-            if (CLI.TemplateAngPix.HasValue)
-                Options.Tasks.TomoMatchTemplatePixel = (decimal)CLI.TemplateAngPix;
-            Options.Tasks.TomoMatchTemplateDiameter = CLI.TemplateDiameter;
-            Options.Tasks.TomoMatchPeakDistance = CLI.PeakDistance.HasValue ? CLI.PeakDistance.Value : CLI.TemplateDiameter / 2M;
-            Options.Tasks.TomoMatchTemplateFraction = 1;
-
-            Options.Tasks.TomoMatchHealpixOrder = CLI.HealpixOrder;
-            Options.Tasks.TomoMatchBatchAngles = CLI.BatchAngles;
-            Options.Tasks.TomoMatchSymmetry = CLI.TemplateSymmetry;
-            Options.Tasks.TomoMatchNResults = CLI.PeakNumber;
-
-
-            var OptionsMatch = Options.GetProcessingTomoFullMatch();
-
-            OptionsMatch.UseTophat = CLI.Tophat ?? 0;
-            OptionsMatch.MatchTopK = CLI.MatchTopK;
-            OptionsMatch.RefineStarts = CLI.RefineStarts;
-            OptionsMatch.RefineIterations = CLI.RefineIterations;
-            OptionsMatch.RefineMergeFraction = (decimal)CLI.RefineMergeFraction;
-            OptionsMatch.RefineMaxShift = (decimal)CLI.RefineMaxShift;
-            OptionsMatch.RefineNoisePatches = CLI.RefineNoisePatches;
-            OptionsMatch.RefineCalibrate = CLI.RefineCalibrate;
-            OptionsMatch.RefineBoundedScore = CLI.RefineBoundedScore;
-            OptionsMatch.RefineFitBfactor = CLI.RefineFitBfactor;
-            OptionsMatch.RefineFitHighpass = (decimal)CLI.RefineFitHighpass;
-            OptionsMatch.RefineExportTiltSpectra = CLI.RefineExportTiltSpectra;
-            OptionsMatch.OptimizePosesAngPix = (decimal?)CLI.OptimizePosesAngPix;
-            OptionsMatch.TiltRange = CLI.TiltRange != null ? (decimal)CLI.TiltRange.Value : -1;
-            OptionsMatch.Supersample = 1;
-            OptionsMatch.MaxMissingTilts = CLI.MaxMissingTilts;
-            OptionsMatch.Lowpass = (decimal)CLI.Lowpass;
-            OptionsMatch.LowpassSigma = (decimal)CLI.LowpassSigma;
-            
-            OptionsMatch.OverrideSuffix = CLI.OverrideSuffix ?? "";
-
-            OptionsMatch.DontSaveCorrVolume = CLI.DontSaveCorr;
-            OptionsMatch.DontSaveAngleIDVolume = CLI.DontSaveAngles;
-
-            #endregion
-
             string TemplateDir = Path.Combine(CLI.OutputProcessing, "template");
             Directory.CreateDirectory(TemplateDir);
 
@@ -309,24 +265,52 @@ namespace WarpTools.Commands
 
             #region Prepare template
 
-            using Image TemplateOri = Image.FromFile(CLI.TemplatePath);
-            if (CLI.TemplateAngPix == null)
+            TemplateFile Template = TemplateMatchSetup.PrepareTemplateFile(CLI.TemplatePath, CLI.TemplateAngPix, false, TemplateDir);
+            if (Template.PixelSizeFromHeader)
             {
-                if (TemplateOri.PixelSize <= 0)
-                    throw new Exception("Couldn't determine pixel size from template, please specify --template_angpix");
-
-                CLI.TemplateAngPix = TemplateOri.PixelSize;
-                OptionsMatch.TemplatePixel = (decimal)TemplateOri.PixelSize;
-                Console.WriteLine($"Setting --template_angpix to {TemplateOri.PixelSize} based on template map");
+                CLI.TemplateAngPix = Template.PixelSize;
+                Console.WriteLine($"Setting --template_angpix to {(float)Template.PixelSize} based on template map");
             }
+
+            var OptionsMatch = TemplateMatchSetup.BuildOptions(Options, new TemplateMatchSettings
+            {
+                TomoPixelSize = CLI.TomoAngPix,
+                TemplatePixelSize = Template.MatchPixelSize,
+                TemplateDiameter = CLI.TemplateDiameter,
+                PeakDistance = CLI.PeakDistance,
+                Symmetry = CLI.TemplateSymmetry,
+                HealpixOrder = CLI.HealpixOrder,
+                BatchAngles = CLI.BatchAngles,
+                NResults = CLI.PeakNumber,
+                Tophat = CLI.Tophat,
+                MatchTopK = CLI.MatchTopK,
+                RefineStarts = CLI.RefineStarts,
+                RefineIterations = CLI.RefineIterations,
+                RefineMergeFraction = CLI.RefineMergeFraction,
+                RefineMaxShift = CLI.RefineMaxShift,
+                RefineNoisePatches = CLI.RefineNoisePatches,
+                RefineCalibrate = CLI.RefineCalibrate,
+                RefineBoundedScore = CLI.RefineBoundedScore,
+                RefineFitBfactor = CLI.RefineFitBfactor,
+                RefineFitHighpass = CLI.RefineFitHighpass,
+                RefineExportTiltSpectra = CLI.RefineExportTiltSpectra,
+                OptimizePosesAngPix = CLI.OptimizePosesAngPix,
+                TiltRange = CLI.TiltRange,
+                MaxMissingTilts = CLI.MaxMissingTilts,
+                Lowpass = CLI.Lowpass,
+                LowpassSigma = CLI.LowpassSigma,
+                OverrideSuffix = CLI.OverrideSuffix,
+                DontSaveCorrVolume = CLI.DontSaveCorr,
+                DontSaveAngleIDVolume = CLI.DontSaveAngles
+            });
 
             foreach (string decoy in DecoyPaths)
             {
                 if (string.Equals(decoy, Path.GetFullPath(CLI.TemplatePath), StringComparison.Ordinal))
                     throw new Exception("A decoy template cannot be the target template itself");
                 MapHeader header = MapHeader.ReadFromFile(decoy);
-                if (header.Dimensions != TemplateOri.Dims)
-                    throw new Exception($"Decoy template {decoy} must have the same dimensions as the target ({TemplateOri.Dims})");
+                if (header.Dimensions != Template.Dims)
+                    throw new Exception($"Decoy template {decoy} must have the same dimensions as the target ({Template.Dims})");
                 if (!TemplatePixelOverride)
                 {
                     double expected = CLI.TemplateAngPix.Value;
@@ -337,22 +321,16 @@ namespace WarpTools.Commands
                 }
             }
 
-            Image TemplateFlipped = null;
             if (CLI.TemplateFlip || CLI.CheckHandN > 0)
             {
                 Console.Write("Preparing flipped template... ");
 
-                TemplateFlipped = TemplateOri.AsFlippedX();
-
-                string FlippedPath = Path.Combine(TemplateDir, Path.GetFileNameWithoutExtension(CLI.TemplatePath) + "_flipx.mrc");
-                CLI.FlippedTemplatePath = FlippedPath;
-                TemplateFlipped.WriteMRC(FlippedPath, (float)CLI.TemplateAngPix, true);
+                CLI.FlippedTemplatePath = TemplateMatchSetup.PrepareTemplateFile(CLI.TemplatePath, CLI.TemplateAngPix, true, TemplateDir).Path;
 
                 if (CLI.TemplateFlip)
-                    CLI.TemplatePath = FlippedPath;
+                    CLI.TemplatePath = CLI.FlippedTemplatePath;
 
                 Console.WriteLine("Done");
-                TemplateFlipped.Dispose();
             }
 
             #endregion
