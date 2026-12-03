@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Warp;
 using Warp.Tools;
@@ -42,6 +43,20 @@ static partial class WorkerProcess
     {
         string Path = (string)Command.Content[0];
         Console.WriteLine($"[MOCK] Skipped denoiser load from {Path}");
+    }
+
+    [MockCommand(WorkerCommandNames.EstimateDefocusHand)]
+    static void MockEstimateDefocusHand(NamedSerializableObject command)
+    {
+        string[] seriesPaths = (string[])command.Content[0];
+        float3 volume = (float3)command.Content[1];
+        string outputPath = (string)command.Content[2];
+        if (!(volume.X > 0 && volume.Y > 0 && volume.Z > 0)) throw new ArgumentOutOfRangeException(nameof(volume));
+
+        // Real estimation loads the same series, so the mock fails where it would; every member then agrees on k = 1.
+        var members = seriesPaths.Select(path => new DefocusHandMember(1, new TiltSeries(path).UseTilt.Count(u => u), 0, null)).ToArray();
+        new DefocusHandEstimate(DefocusHandVerdict.NotFlipped, 1, 0.01, members.Length, members.Length, members).Save(outputPath);
+        Console.WriteLine($"[MOCK] Wrote a NotFlipped defocus handedness for {seriesPaths.Length} tilt series to {outputPath}");
     }
 
     [MockCommand(WorkerCommandNames.TomoDenoise)]

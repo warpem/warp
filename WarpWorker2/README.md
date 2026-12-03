@@ -22,13 +22,14 @@ WarpWorker2/
                              MovieExportParticles (real GPU handlers)
     Service.cs             — LoadGainRef, SetHeaderlessParams, GcCollect,
                              WaitAsyncTasks (shared service commands)
-    Tomo.cs                — tilt-series handlers, including LoadTomoDenoiser
-                             and TrainTomoDenoiser
+    Tomo.cs                — tilt-series handlers, including LoadTomoDenoiser,
+                             TrainTomoDenoiser and EstimateDefocusHand
   MockCommands/
     MovieMock.cs           — deterministic motion, CTF, averages and thumbnails
     MovieLiveMock.cs       — preparation, mock training, denoising, picking, extraction
     MockImages.cs          — managed MRC/PNG writers and explicit service mocks
-    TomoMock.cs            — tilt-series mocks; TrainTomoDenoiser writes a marker model
+    TomoMock.cs            — tilt-series mocks; TrainTomoDenoiser writes a marker model,
+                             EstimateDefocusHand a fixed estimate
   DataLoading.cs           — shared data-loading helpers
 ```
 
@@ -184,6 +185,9 @@ dotnet Warp/bin/WarpWorker2.dll --device 0 --queue-dir /shared/session/tasks \
   training does, walks the training progress file, and writes the same marker
   format with `trainingSeries`, `iterations` and the architecture (`depth`,
   `progressiveDepth`, `maxWidth`).
+- `EstimateDefocusHand` loads each tilt series as real estimation does and writes a
+  fixed `NotFlipped` estimate in the real JSON format: k = 1 ± 0.01, every member
+  agreeing with a slope of 1, all used tilts usable and none skipped.
 - Micrograph previews (`MicrographCreatePreview`) use the real preview math: box binning
   to the requested size and the browser viewer's mean ± 2.5 SD contrast.
 - Saved movie XML includes motion, CTF, 1D spectrum, background/scale and fit-quality

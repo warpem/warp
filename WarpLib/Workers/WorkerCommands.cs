@@ -184,6 +184,10 @@ namespace Warp.Workers
             new(WorkerCommandNames.TrainTomoDenoiser, seriesPaths, pixelSize, modelOutput, previousModel ?? "", iterations,
                 architecture.Depth, architecture.ProgressiveDepth, architecture.MaxWidth);
 
+        public static NamedSerializableObject EstimateDefocusHand(
+            string[] seriesPaths, float3 volumeDimensionsPhysical, string outputPath) =>
+            new(WorkerCommandNames.EstimateDefocusHand, seriesPaths, volumeDimensionsPhysical, outputPath);
+
         public static NamedSerializableObject TomoDenoise(
             string path, ProcessingOptionsTomoDenoise options) =>
             new(WorkerCommandNames.TomoDenoise, path, options);
@@ -298,6 +302,7 @@ namespace Warp.Workers
         public const string LoadTomoDenoiser = "LoadTomoDenoiser";
         public const string TomoDenoise = "TomoDenoise";
         public const string TrainTomoDenoiser = "TrainTomoDenoiser";
+        public const string EstimateDefocusHand = "EstimateDefocusHand";
         public const string TomoPeakAlign = "TomoPeakAlign";
         public const string TomoExportParticleSubtomos = "TomoExportParticleSubtomos";
         public const string TomoExportParticleSeries = "TomoExportParticleSeries";

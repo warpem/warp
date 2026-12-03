@@ -128,6 +128,18 @@ static partial class WorkerProcess
         finally { EmptyTorchCache(); } // the training's peak: activations, gradients, optimizer state
     }
 
+    [Command(WorkerCommandNames.EstimateDefocusHand)]
+    static void EstimateDefocusHand(NamedSerializableObject command)
+    {
+        string[] seriesPaths = (string[])command.Content[0];
+        string outputPath = (string)command.Content[2];
+
+        var estimate = DefocusHandEstimate.FromSeriesFiles(seriesPaths, (float3)command.Content[1]);
+        estimate.Save(outputPath);
+
+        Console.WriteLine($"Defocus handedness of {seriesPaths.Length} tilt series: {estimate.Verdict}, k = {estimate.Slope:F3} ± {estimate.SlopeStandardError:F3}");
+    }
+
     [Command(WorkerCommandNames.TomoDenoise)]
     static void TomoDenoise(NamedSerializableObject Command)
     {

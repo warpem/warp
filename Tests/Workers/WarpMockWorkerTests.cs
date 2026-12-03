@@ -151,6 +151,27 @@ public sealed class WarpMockWorkerTests : IDisposable
     }
 
     [Fact]
+    public void DefocusHandEstimationWritesAReadableEstimateAndFailsWithoutTheSeries()
+    {
+        Directory.CreateDirectory(root);
+        string series=Path.Combine(root,"tsA.tomostar"),output=Path.Combine(root,"hand","estimate.json");
+        new Star(new[]{new[]{"frames/a.tif","frames/b.tif"},new[]{"-3.00","3.00"},new[]{"85.000","85.000"},new[]{"0","3"}},"wrpMovieName","wrpAngleTilt","wrpAxisAngle","wrpDose").Save(series);
+
+        RunTask("defocus-hand",[WorkerCommands.EstimateDefocusHand([series],new float3(6400,6000,2400),output)]);
+        var estimate=DefocusHandEstimate.Load(output);
+        Assert.Equal(DefocusHandVerdict.NotFlipped,estimate.Verdict);
+        Assert.Equal(1,estimate.Slope);
+        Assert.Equal(new DefocusHandMember(1,2,0,null),Assert.Single(estimate.Members));
+
+        var layout=new QueueLayout(Path.Combine(root,"tasks"));var queue=new TaskQueue(layout);
+        string absent=Path.Combine(root,"absent.json");
+        var missing=new TaskItem{TaskId="no-series",Main=[WorkerCommands.EstimateDefocusHand([series,Path.Combine(root,"tsB.tomostar")],new float3(6400,6000,2400),absent)]};
+        missing.ComputeInitFingerprint();queue.Enqueue(missing);RunWorker(layout.Root);
+        Assert.Contains("tsB.tomostar",File.ReadAllText(Path.Combine(layout.Failed,"no-series.json")));
+        Assert.False(File.Exists(absent));
+    }
+
+    [Fact]
     public void FailedTaskRecordsHowManyCommandsCompleted()
     {
         Directory.CreateDirectory(root);
