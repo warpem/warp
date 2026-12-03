@@ -68,6 +68,33 @@ namespace Warp
         public static bool ReportsProgress(int iteration, int iterations) =>
             iteration == iterations || (iteration < 100 ? iteration % 10 == 0 : iteration % 100 == 0);
 
+        /// <summary>
+        /// Mean and standard deviation of the volumes' central regions taken together: the middle dimensions / 2 of
+        /// each, placed as <see cref="Image.AsPadded"/> places a crop. Training and denoising normalize by them.
+        /// </summary>
+        public static float2 CentralMeanStd(params Image[] volumes)
+        {
+            var slices = new List<float[]>();
+            foreach (Image volume in volumes)
+            {
+                int3 dims = volume.Dims, region = dims / 2;
+                int3 offset = new int3(dims.X / 2 - region.X / 2, dims.Y / 2 - region.Y / 2, dims.Z / 2 - region.Z / 2);
+                float[][] data = volume.GetHost(Intent.Read);
+                for (int z = 0; z < region.Z; z++)
+                {
+                    float[] slice = new float[region.X * region.Y];
+                    for (int y = 0; y < region.Y; y++)
+                        Array.Copy(data[offset.Z + z], (offset.Y + y) * dims.X + offset.X, slice, y * region.X, region.X);
+                    slices.Add(slice);
+                }
+            }
+            return MathHelper.MeanAndStd(slices.ToArray());
+        }
+
+        /// <summary>Standardizes a tomogram in place by <paramref name="meanStd"/> (from <see cref="CentralMeanStd"/>), clamped to ±30.</summary>
+        public static void Normalize(Image volume, float2 meanStd) =>
+            volume.TransformValues(v => Math.Max(-30, Math.Min(30, (v - meanStd.X) / meanStd.Y)));
+
         /// <summary>Each series' odd and even half-tomogram at <paramref name="pixelSize"/>; both must exist with equal dimensions, none smaller than the training window.</summary>
         public static (string Odd, string Even)[] HalfTomograms(string[] seriesPaths, decimal pixelSize)
         {
@@ -220,8 +247,8 @@ namespace Warp
         }
 
         /// <summary>
-        /// Both halves normalized by the mean and standard deviation of their combined central halves (dimensions / 2),
-        /// clamped to ±30, and prefiltered for cubic interpolation.
+        /// Both halves normalized by their combined central regions (<see cref="CentralMeanStd"/>) and prefiltered for
+        /// cubic interpolation.
         /// </summary>
         static LoadedHalves Load(HalfPair pair, int device)
         {
@@ -229,17 +256,10 @@ namespace Warp
             Image odd = Image.FromFile(pair.Odd);
             Image even = Image.FromFile(pair.Even);
 
-            if (pair.MeanStd == null)
-            {
-                using Image oddCenter = odd.AsPadded(odd.Dims / 2);
-                using Image evenCenter = even.AsPadded(even.Dims / 2);
-                pair.MeanStd = MathHelper.MeanAndStd(Helper.Combine(oddCenter.GetHost(Intent.Read), evenCenter.GetHost(Intent.Read)));
-            }
-
-            float2 meanStd = pair.MeanStd.Value;
+            pair.MeanStd ??= CentralMeanStd(odd, even);
             foreach (Image half in new[] { odd, even })
             {
-                half.TransformValues(v => Math.Max(-30, Math.Min(30, (v - meanStd.X) / meanStd.Y)));
+                Normalize(half, pair.MeanStd.Value);
                 GPU.PrefilterForCubic(half.GetDevice(Intent.ReadWrite), half.Dims);
             }
 

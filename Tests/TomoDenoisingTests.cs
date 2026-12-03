@@ -56,6 +56,73 @@ public sealed class TomoDenoisingTests : IDisposable
         Assert.Equal(new TomoDenoiserArchitecture(1, false, 64), TomoDenoiserArchitecture.Mini);
     }
 
+    /// <summary>A volume whose voxels outside the central region are far off, and whose central slices differ in level.</summary>
+    static Image Volume(int3 dims, int3 regionStart, int3 region, float level)
+    {
+        var volume = new Image(dims);
+        float[][] data = volume.GetHost(Intent.Write);
+        for (int z = 0; z < dims.Z; z++)
+            for (int y = 0; y < dims.Y; y++)
+                for (int x = 0; x < dims.X; x++)
+                {
+                    bool inside = x >= regionStart.X && x < regionStart.X + region.X &&
+                                  y >= regionStart.Y && y < regionStart.Y + region.Y &&
+                                  z >= regionStart.Z && z < regionStart.Z + region.Z;
+                    data[z][y * dims.X + x] = inside ? level + 3 * z + 0.5f * x - 0.25f * y : 1000;
+                }
+        return volume;
+    }
+
+    static float2 MeanStd(Image[] volumes, int3 regionStart, int3 region, int slices)
+    {
+        double sum = 0, sum2 = 0;
+        long count = 0;
+        foreach (Image volume in volumes)
+        {
+            float[][] data = volume.GetHost(Intent.Read);
+            for (int z = regionStart.Z; z < regionStart.Z + slices; z++)
+                for (int y = regionStart.Y; y < regionStart.Y + region.Y; y++)
+                    for (int x = regionStart.X; x < regionStart.X + region.X; x++)
+                    {
+                        double v = data[z][y * volume.Dims.X + x];
+                        sum += v;
+                        sum2 += v * v;
+                        count++;
+                    }
+        }
+        double mean = sum / count;
+        return new float2((float)mean, (float)Math.Sqrt(sum2 / count - mean * mean));
+    }
+
+    [Fact]
+    public void NormalizationStatisticsCoverTheWholeCentralRegionOfEveryVolume()
+    {
+        // 11×8×13 has a 5×4×6 central region starting at (3, 2, 3), as a centred crop places it.
+        int3 dims = new int3(11, 8, 13), start = new int3(3, 2, 3), region = new int3(5, 4, 6);
+        using Image odd = Volume(dims, start, region, 10);
+        using Image even = Volume(dims, start, region, 14);
+
+        float2 single = TomoDenoising.CentralMeanStd(odd);
+        float2 expected = MeanStd(new[] { odd }, start, region, region.Z);
+        Assert.Equal(expected.X, single.X, 1e-3f);
+        Assert.Equal(expected.Y, single.Y, 1e-3f);
+        float2 firstSlice = MeanStd(new[] { odd }, start, region, 1);
+        Assert.True(Math.Abs(firstSlice.X - single.X) > 5 && Math.Abs(firstSlice.Y - single.Y) > 3);
+
+        float2 both = TomoDenoising.CentralMeanStd(odd, even);
+        float2 expectedBoth = MeanStd(new[] { odd, even }, start, region, region.Z);
+        Assert.Equal(expectedBoth.X, both.X, 1e-3f);
+        Assert.Equal(expectedBoth.Y, both.Y, 1e-3f);
+    }
+
+    [Fact]
+    public void NormalizationStandardizesAndClampsToThirtyStandardDeviations()
+    {
+        using var volume = new Image(new float[] { 2, 4, 400, -400 }, new int3(4, 1, 1));
+        TomoDenoising.Normalize(volume, new float2(2, 2));
+        Assert.Equal(new float[] { 0, 1, 30, -30 }, volume.GetHost(Intent.Read)[0]);
+    }
+
     static NamedSerializableObject RoundTrip(NamedSerializableObject command) =>
         JsonSerializer.Deserialize<NamedSerializableObject>(JsonSerializer.Serialize(command));
 

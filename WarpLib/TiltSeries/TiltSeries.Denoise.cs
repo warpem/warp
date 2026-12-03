@@ -20,13 +20,9 @@ public partial class TiltSeries
 
         Image volume = Image.FromFile(reconstructionPath);
 
-        // Calculate mean/std from center region
-        Image volumeCenter = volume.AsPadded(volume.Dims / 2);
-        float2 meanStd = MathHelper.MeanAndStd(volumeCenter.GetHost(Intent.Read)[0]);
-        volumeCenter.Dispose();
-
-        // Normalize (same as Noise2Map inference)
-        volume.TransformValues(v => Math.Max(-30, Math.Min(30, (v - meanStd.X) / meanStd.Y)));
+        // The denoiser sees the tomogram normalized as in training
+        float2 meanStd = TomoDenoising.CentralMeanStd(volume);
+        TomoDenoising.Normalize(volume, meanStd);
 
         // Denoise in-place
         NoiseNet3DTorch.Denoise(volume, [ model ]);
