@@ -9,22 +9,6 @@ using Xunit;
 
 namespace Tests;
 
-/// <summary>Runs where NativeAcceleration's CPU interpolation, which tilt-series geometry needs, can be loaded.</summary>
-public sealed class NativeCpuFactAttribute : FactAttribute
-{
-    public NativeCpuFactAttribute()
-    {
-        try
-        {
-            CPU.EvalLinear4(new int4(1), new float[] { 1 }, new float4(0));
-        }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        {
-            Skip = "NativeAcceleration is not available: " + e.Message;
-        }
-    }
-}
-
 /// <summary>
 /// The per-series projection and CTF table of the 2D particle-series export, compared with the table ts_export_particles
 /// built: there, the general table set the series' volume to the export volume first, and the tilt-series table then used it.
