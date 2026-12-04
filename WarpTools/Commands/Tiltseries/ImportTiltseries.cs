@@ -1,14 +1,11 @@
 ﻿using CommandLine;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using Accord;
 using Warp;
-using Warp.Headers;
 using Warp.Tools;
 
 namespace WarpTools.Commands
@@ -190,301 +187,32 @@ namespace WarpTools.Commands
                 int NFailed = 0;
                 Parallel.ForEach(MdocPaths, new ParallelOptions { MaxDegreeOfParallelism = 4 }, mdocPath =>
                 {
-                    string OutputPath = Path.Combine(CLI.OutputPath, Path.GetFileNameWithoutExtension(mdocPath.Replace(".mrc.mdoc", ".mdoc")) + ".tomostar");
+                    string OutputPath = Path.Combine(CLI.OutputPath, TiltSeriesImport.TomostarName(mdocPath));
                     
                     try
                     {
-                        float AxisAngle = 0;
-                        List<MdocEntry> Entries = new List<MdocEntry>();
-                        bool FoundTime = false;
+                        List<MdocEntry> Entries = TiltSeriesImport.ParseMdoc(mdocPath, (float?)CLI.OverrideAxis, Console.WriteLine);
 
-                        using (TextReader Reader = File.OpenText(mdocPath))
-                        {
-                            string Line;
-                            while ((Line = Reader.ReadLine()) != null)
-                            {
-                                if (CLI.OverrideAxis != null)
-                                {
-                                    AxisAngle = (float)CLI.OverrideAxis;
-                                }
-                                else if (Line.Contains("Tilt axis angle = "))
-                                {
-                                    string Suffix = Line.Substring(Line.IndexOf("Tilt axis angle = ") + "Tilt axis angle = ".Length);
-                                    Suffix = Suffix.Substring(0, Suffix.IndexOf(","));
+                        var (Rows, _) = TiltSeriesImport.Select(Entries,
+                                                                name => Movies.TryGetValue(Path.GetFileNameWithoutExtension(name), out Movie M) ? TiltMovieInfo.FromMovie(M, name) : null,
+                                                                new TiltSeriesImportSettings
+                                                                {
+                                                                    TiltExposure = (float)CLI.TiltExposure,
+                                                                    MaxTilt = CLI.MaxTilt,
+                                                                    MaxMask = CLI.MaxMask,
+                                                                    MinIntensity = CLI.MinIntensity,
+                                                                    AutoZero = CLI.AutoZero,
+                                                                    TiltOffset = CLI.TiltOffset,
+                                                                    MinNTilts = CLI.MinNTilts
+                                                                });
 
-                                    AxisAngle = float.Parse(Suffix, CultureInfo.InvariantCulture);
-                                    Console.WriteLine($"Found tilt axis angle of {AxisAngle} in mdoc file for {mdocPath}. Please check this value as Tomo5 mdoc files are known to provide incorrect values. You can use --override_axis to provide the correct value.");
-                                    continue;
-                                }
-                                else if (Line.Contains("TiltAxisAngle = "))
-                                {
-                                    string Suffix = Line.Substring(Line.IndexOf("TiltAxisAngle = ") + "TiltAxisAngle = ".Length);
-                                    Suffix = Suffix.Substring(0, Suffix.IndexOf(" "));
-
-                                    AxisAngle = float.Parse(Suffix, CultureInfo.InvariantCulture);
-                                    Console.WriteLine($"Found tilt axis angle of {AxisAngle} in mdoc file for {mdocPath}. Please check this value as Tomo5 mdoc files are known to provide incorrect values. You can use --override_axis to provide the correct value.");
-                                    continue;
-                                }
-
-                                if (Line.Length < 7 || Line.Substring(1, 6) != "ZValue")
-                                    continue;
-
-                                MdocEntry NewEntry = new MdocEntry();
-
-                                {
-                                    string[] Parts = Line.Split(new[] { " = " }, StringSplitOptions.RemoveEmptyEntries);
-                                    if (Parts[0] == "[ZValue")
-                                        NewEntry.ZValue = int.Parse(Parts[1].Replace("]", ""));
-                                }
-
-                                while ((Line = Reader.ReadLine()) != null)
-                                {
-                                    string[] Parts = Line.Split(new[] { " = " }, StringSplitOptions.RemoveEmptyEntries);
-                                    if (Parts.Length < 2)
-                                        break;
-
-                                    if (Parts[0] == "TiltAngle")
-                                        NewEntry.TiltAngle = (float)Math.Round(float.Parse(Parts[1], CultureInfo.InvariantCulture), 2);
-                                    else if (Parts[0] == "SubFramePath")
-                                        NewEntry.Name = Mdoc.ExtractMovieName(Parts[1]);
-                                    else if (Parts[0] == "DateTime")
-                                    {
-                                        try
-                                        {
-                                            Parts[1] = Parts[1].Replace("  ", " ").Trim();
-
-                                            try
-                                            {
-                                                NewEntry.Time = DateTime.ParseExact(Parts[1], "dd-MMM-yy HH:mm:ss", CultureInfo.InvariantCulture);
-                                            }
-                                            catch
-                                            {
-                                                NewEntry.Time = DateTime.ParseExact(Parts[1], "dd-MMM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
-                                            }
-
-                                            FoundTime = true;
-                                        }
-                                        catch (Exception exc)
-                                        {
-                                            throw new Exception($"Incorrect time stamp: {Parts[1]}\n" + exc.Message);
-                                            FoundTime = false;
-                                        }
-                                    }
-                                }
-
-                                if (!FoundTime)
-                                    throw new Exception($"No time stamp found: {NewEntry.Name}");
-
-                                if (Entries.Any(v => v.ZValue == NewEntry.ZValue))
-                                    throw new Exception($"Duplicate ZValue in MDOC file: {NewEntry.ZValue}");
-
-                                if (!Movies.ContainsKey(Path.GetFileNameWithoutExtension(NewEntry.Name)))
-                                    throw new Exception($"At least one of the referenced frame series could not be found: {NewEntry.Name}");
-
-                                if (!File.Exists(Movies[Path.GetFileNameWithoutExtension(NewEntry.Name)].AveragePath))
-                                    throw new Exception($"At least one of the referenced frame series does not have an aligned average result: {NewEntry.Name}");
-
-                                if (CLI.OverrideAxis != null)
-                                    NewEntry.AxisAngle = (float)CLI.OverrideAxis;
-                                else
-                                    NewEntry.AxisAngle = AxisAngle;
-
-                                decimal MaskedPercentage = Movies[Path.GetFileNameWithoutExtension(NewEntry.Name)].MaskPercentage;
-                                if (MaskedPercentage > 0)
-                                    NewEntry.MaskedFraction = (float)MaskedPercentage / 100f;
-
-                                Entries.Add(NewEntry);
-                            }
-                        }
-
-                        List<MdocEntry> SortedTime = new List<MdocEntry>(Entries);
-                        SortedTime.Sort((a, b) => a.Time.CompareTo(b.Time));
-
-
-                        // Replace exposure value with accumulated per-tilt exposure based on --tilt_exposure
-                        for (int i = 0; i < SortedTime.Count; i++)
-                            SortedTime[i].Dose = i * (float)CLI.TiltExposure;
-
-
-                        // Sort entires by angle and time (accumulated dose)
-                        List<MdocEntry> SortedAngle = new List<MdocEntry>(Entries);
-                        SortedAngle.Sort((a, b) => a.TiltAngle.CompareTo(b.TiltAngle));
-
-                        SortedAngle.RemoveAll(v =>
-                        {
-                            Movie M = Movies[Path.GetFileNameWithoutExtension(v.Name)];
-                            if (M.UnselectManual != null && (bool)M.UnselectManual)
-                                return true;
-                            return false;
-                        });
-
-                        SortedAngle.RemoveAll(v => Math.Abs(v.TiltAngle) > CLI.MaxTilt + 0.05);
-
-                        SortedAngle.RemoveAll(v => v.MaskedFraction > CLI.MaxMask);
-
-                        if (SortedAngle.Count == 0)
+                        if (Rows.Count == 0)
                         {
                             Console.Error.WriteLine($"No images left for {Path.GetFileName(mdocPath)} after removing tilts based on selection status, max tilt angle and masked fraction criteria");
                             return;
                         }
 
-                        #region Determine average intensity in each tilt
-
-                        {
-                            var SortedAbsoluteAngle = new List<MdocEntry>(SortedAngle);
-                            SortedAbsoluteAngle.Sort((a, b) => Math.Abs(a.TiltAngle).CompareTo(Math.Abs(b.TiltAngle)));
-
-                            MapHeader Header = MapHeader.ReadFromFile(Movies[Path.GetFileNameWithoutExtension(SortedAbsoluteAngle[0].Name)].AveragePath);
-                            var AverageReadBuffer = new float[Header.Dimensions.ElementsSlice()];
-                            var AverageSparse = new float[AverageReadBuffer.Length / 10];
-
-                            foreach (var entry in SortedAngle)
-                            {
-                                IOHelper.ReadMapFloat(Movies[Path.GetFileNameWithoutExtension(entry.Name)].AveragePath, new[] { 0 }, null, new float[][] { AverageReadBuffer });
-
-                                for (int i = 0; i < AverageReadBuffer.Length / 10; i++)
-                                    AverageSparse[i] = AverageReadBuffer[i * 10];
-
-                                entry.AverageIntensity = MathHelper.Median(AverageSparse);
-                            }
-
-                            float MaxAverage = Helper.ArrayOfFunction(i => SortedAbsoluteAngle[i].AverageIntensity, Math.Min(10, SortedAbsoluteAngle.Count)).Max();
-                            MdocEntry ZeroAngleEntry = SortedAbsoluteAngle.Where(e => e.AverageIntensity == MaxAverage).First();
-                            int ZeroAngleId = SortedAngle.IndexOf(ZeroAngleEntry);
-                            float ActualZeroAngle = ZeroAngleEntry.TiltAngle;
-
-                            foreach (var entry in SortedAngle)
-                            {
-                                if (CLI.AutoZero)
-                                    entry.TiltAngle -= ActualZeroAngle;
-                                else if (CLI.TiltOffset != null)
-                                    entry.TiltAngle -= (float)CLI.TiltOffset;
-                            }
-
-                            int LowestAngleId = ZeroAngleId;
-                            int HighestAngleId = ZeroAngleId;
-
-                            bool[] Passed = SortedAngle.Select(e => e.AverageIntensity >= CLI.MinIntensity * MathF.Cos(e.TiltAngle * Helper.ToRad) * MaxAverage * 0.999f).ToArray();
-                            for (int i = ZeroAngleId - 1; i >= 0; i--)
-                            {
-                                if (!Passed[i])
-                                    break;
-                                LowestAngleId = i;
-                            }
-
-                            for (int i = ZeroAngleId + 1; i < SortedAngle.Count; i++)
-                            {
-                                if (!Passed[i])
-                                    break;
-                                HighestAngleId = i;
-                            }
-
-                            SortedAngle = SortedAngle.GetRange(LowestAngleId, HighestAngleId - LowestAngleId + 1);
-                        }
-
-                        #endregion
-
-                        // #region check if tilt axis seems reasonable in each tilt series
-                        // commented out as appears unreliable in some cases...
-                        // // calculate plane normal from spatially resolved defocus estimates for each tilt image
-                        // int nTilts = SortedAngle.Count;
-                        // var planeNormals = new float3[nTilts];
-                        // for (int i = 0; i < nTilts; i++)
-                        // {
-                        //     var movie = Movies[Path.GetFileNameWithoutExtension(SortedAngle[i].Name)];
-                        //     if (movie.GridCTFDefocus.Values.Length < 2)
-                        //         throw new Exception("One or more tilt movies don't have local defocus information. " +
-                        //                             "Please run fs_ctf on all individual tilt movies using a 2x2 grid.");
-                        //     var p0 = new float3(0.5f, 0.75f, 0.5f);
-                        //     var p1 = new float3(0.25f, 0.25f, 0.5f);
-                        //     var p2 = new float3(0.75f, 0.25f, 0.5f);
-                        //     p0.Z = movie.GridCTFDefocus.GetInterpolated(p0);
-                        //     p1.Z = movie.GridCTFDefocus.GetInterpolated(p1);
-                        //     p2.Z = movie.GridCTFDefocus.GetInterpolated(p2);
-                        //     planeNormals[i] = float3.Cross(p1 - p0, p2 - p0).Normalized();
-                        // }
-                        //
-                        // // 100 tilt axis vector estimates from cross products of random pairs of plane normals
-                        // int nPairs = 100;
-                        // var tiltAxisEstimates = new float3[nPairs];
-                        // var randomSampler = new Random(42);
-                        // for (int i = 0; i < nPairs; i++)
-                        // {
-                        //     var idx0 = randomSampler.Next(0, nTilts);
-                        //     int idx1;
-                        //     do
-                        //     {
-                        //         idx1 = randomSampler.Next(0, nTilts);
-                        //     } while (idx1 == idx0);
-                        //     var v0 = planeNormals[idx0];
-                        //     var v1 = planeNormals[idx1];
-                        //     tiltAxisEstimates[i] = float3.Cross(v0, v1).Normalized();
-                        // }
-                        //
-                        // // check whether tilt axis vectors point in the same direction as the tilt axis in the mdoc
-                        // var tiltAxisEstimates2D = tiltAxisEstimates.Select(v => new float2(v.X, v.Y)).ToArray();
-                        // var axisVector = new float2(MathF.Sin(AxisAngle * Helper.ToRad), MathF.Cos(AxisAngle * Helper.ToRad));
-                        // var alignmentScores = new float[nPairs];
-                        // float sumAlignmentScores = 0f;
-                        // for (int i = 0; i < nPairs; i++)
-                        // {
-                        //     alignmentScores[i] = MathF.Abs(
-                        //         float2.Dot(axisVector, tiltAxisEstimates2D[i]) / 
-                        //         (axisVector.Length() * tiltAxisEstimates2D[i].Length())
-                        //         );
-                        //     sumAlignmentScores += alignmentScores[i];
-                        // }
-                        // var meanAlignmentScore = sumAlignmentScores / nPairs;
-                        //
-                        // if (meanAlignmentScore < 0.95)
-                        // {
-                        //     var mdoc = Path.GetFileName(mdocPath);
-                        //     Console.WriteLine($"Tilt axis angle of '{AxisAngle}' for {mdoc} correlates poorly with estimated tilt axis angles from spatially resolved defocus estimates.");
-                        //     Console.WriteLine($"Correlation: {meanAlignmentScore:F3}");
-                        //     Console.WriteLine($"Mean angular deviation: {MathF.Acos(meanAlignmentScore) * Helper.ToDeg}");
-                        //     Console.WriteLine("The tilt axis angle value in your mdoc file might be wrong, consider checking.");
-                        //     Console.WriteLine("Tilt axis angle can be overridden with --override_axis");
-                        // }
-                        // #endregion
-
-                        if (SortedAngle.Count < CLI.MinNTilts)
-                            throw new Exception($"Too few tilts remain: {SortedAngle.Count}");
-
-                        if (SortedAngle.Count == 0)
-                            throw new Exception("0 tilts remain after parsing and culling");
-
-                        Star Table = new Star(new[]
-                        {
-                            "wrpMovieName",
-                            "wrpAngleTilt",
-                            "wrpAxisAngle",
-                            "wrpDose",
-                            "wrpAverageIntensity",
-                            "wrpMaskedFraction"
-                        });
-
-                        for (int i = 0; i < SortedAngle.Count; i++)
-                        {
-                            //if (CreateStacks)
-                            //    StackData[i] = SortedAngle[i].Micrograph.GetHost(Intent.Read)[0];
-
-                            Movie M = Movies[Path.GetFileNameWithoutExtension(SortedAngle[i].Name)];
-                            string PathToMovie = Path.Combine(Path.GetDirectoryName(M.Path), SortedAngle[i].Name);
-
-                            string MovieRelativePath = Helper.MakePathRelativeTo(PathToMovie, OutputPath);
-
-                            Table.AddRow(new string[]
-                            {
-                                MovieRelativePath,
-                                (SortedAngle[i].TiltAngle * (CLI.DontInvert ? 1 : -1)).ToString("F2", CultureInfo.InvariantCulture),
-                                SortedAngle[i].AxisAngle.ToString("F3", CultureInfo.InvariantCulture),
-                                SortedAngle[i].Dose.ToString(CultureInfo.InvariantCulture),
-                                SortedAngle[i].AverageIntensity.ToString("F3", CultureInfo.InvariantCulture),
-                                SortedAngle[i].MaskedFraction.ToString("F3", CultureInfo.InvariantCulture)
-                            });
-                        }
-
-                        Table.Save(OutputPath);
+                        TiltSeriesImport.WriteTomostar(OutputPath, Rows, CLI.DontInvert);
                         
                         lock (MdocPaths)
                         {

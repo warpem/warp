@@ -217,14 +217,11 @@ namespace Noise2Map
 
 
         /// <summary>
-        /// Gets a map from the current pool. Thread-safe.
+        /// Runs <paramref name="use"/> on a map from the current pool; the map is not rotated out until it returns. Thread-safe.
         /// </summary>
-        public void GetMap(int poolIndex, out Image map1, out Image map2, out Image mapCTF)
+        public void WithMap(int poolIndex, Action<Image, Image, Image> use)
         {
-            pool.GetItem(poolIndex, out LoadedMapData data);
-            map1 = data.Map1;
-            map2 = data.Map2;
-            mapCTF = data.MapCTF;
+            pool.WithItem(poolIndex, data => use(data.Map1, data.Map2, data.MapCTF));
         }
 
         /// <summary>

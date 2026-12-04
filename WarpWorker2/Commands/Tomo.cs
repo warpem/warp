@@ -102,10 +102,42 @@ static partial class WorkerProcess
         int3 WindowSize = (int3)Command.Content[1];
         int BatchSize = (int)Command.Content[2];
 
-        DenoiserModel = new NoiseNet3DTorch(WindowSize, new[] { DeviceID }, BatchSize);
-        DenoiserModel.Load(Path);
+        var Architecture = TomoDenoiserArchitecture.FromContent(Command.Content, 3);
 
-        Console.WriteLine($"Denoiser model with window size = {WindowSize}, batch size = {BatchSize} loaded from {Path}");
+        DenoiserModel = Architecture.Create(WindowSize, new[] { DeviceID }, BatchSize);
+        DenoiserModel.Load(TomoDenoising.ResolvePath(Path));
+
+        Console.WriteLine($"Denoiser model with window size = {WindowSize}, batch size = {BatchSize} loaded from {Path}" +
+                          (Command.Content.Length > 3 ? $", {Architecture}" : ""));
+    }
+
+    [Command(WorkerCommandNames.TrainTomoDenoiser)]
+    static void TrainTomoDenoiser(NamedSerializableObject command)
+    {
+        // Training is a standalone queue task; release a prior movie/model before allocating its batches. That includes
+        // the resident tomogram denoiser: a task with no Init has a different init fingerprint from the denoising tasks
+        // that load it, so the next of those runs LoadTomoDenoiser again.
+        ReleaseGpuMemory();
+        DenoiserModel?.Dispose();
+        DenoiserModel = null;
+        try
+        {
+            TomoDenoising.Train((string[])command.Content[0], (decimal)command.Content[1], (string)command.Content[2], (string)command.Content[3],
+                                (int)command.Content[4], DeviceID, TomoDenoiserArchitecture.FromContent(command.Content, 5));
+        }
+        finally { EmptyTorchCache(); } // the training's peak: activations, gradients, optimizer state
+    }
+
+    [Command(WorkerCommandNames.EstimateDefocusHand)]
+    static void EstimateDefocusHand(NamedSerializableObject command)
+    {
+        string[] seriesPaths = (string[])command.Content[0];
+        string outputPath = (string)command.Content[2];
+
+        var estimate = DefocusHandEstimate.FromSeriesFiles(seriesPaths, (float3)command.Content[1]);
+        estimate.Save(outputPath);
+
+        Console.WriteLine($"Defocus handedness of {seriesPaths.Length} tilt series: {estimate.Verdict}, k = {estimate.Slope:F3} ± {estimate.SlopeStandardError:F3}");
     }
 
     [Command(WorkerCommandNames.TomoDenoise)]

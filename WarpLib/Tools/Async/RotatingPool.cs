@@ -9,7 +9,8 @@ namespace Warp.Tools.Async
     /// <summary>
     /// FIFO rotating pool for memory-constrained scenarios.
     /// Keeps limited number of items in memory, rotates on FIFO basis.
-    /// Background preloader enables non-blocking rotation.
+    /// A background preloader loads the next items, so rotation never waits for a load.
+    /// Items are used only inside <see cref="WithItem"/>; rotation waits for those uses to end before disposing an item.
     ///
     /// IMPORTANT: LoadFunc must call GPU.SetDevice() if it performs GPU operations,
     /// as the preloader thread defaults to GPU 0.
@@ -33,6 +34,9 @@ namespace Warp.Tools.Async
         private readonly PoolEntry[] loadedPool;
         private readonly Queue<int> loadOrder; // FIFO queue of pool slot indices
         private readonly object poolLock = new object();
+        // Readers hold it while they use an item; replacing or disposing items takes it for writing.
+        private readonly ReaderWriterLockSlim itemLock = new ReaderWriterLockSlim();
+        private bool disposed;
         private readonly Random rand = new Random(123);
 
         private int currentLoadedCount; // Actual current pool size (can grow to maxLoaded)
@@ -91,16 +95,28 @@ namespace Warp.Tools.Async
         }
 
         /// <summary>
-        /// Thread-safe access to item by pool index (0 to currentLoadedCount-1)
+        /// Runs <paramref name="use"/> on the item at a pool index (0 to LoadedCount-1); the item is not rotated out
+        /// or disposed until <paramref name="use"/> returns. Several threads may use items at once.
         /// </summary>
-        public void GetItem(int poolIndex, out TItem item)
+        public void WithItem(int poolIndex, Action<TItem> use)
         {
-            lock (poolLock)
+            itemLock.EnterReadLock();
+            try
             {
-                if (poolIndex < 0 || poolIndex >= currentLoadedCount)
-                    throw new ArgumentException($"Pool index {poolIndex} out of range [0, {currentLoadedCount})");
+                TItem item;
+                lock (poolLock)
+                {
+                    if (poolIndex < 0 || poolIndex >= currentLoadedCount)
+                        throw new ArgumentException($"Pool index {poolIndex} out of range [0, {currentLoadedCount})");
 
-                item = loadedPool[poolIndex].Item;
+                    item = loadedPool[poolIndex].Item;
+                }
+
+                use(item);
+            }
+            finally
+            {
+                itemLock.ExitReadLock();
             }
         }
 
@@ -119,40 +135,50 @@ namespace Warp.Tools.Async
         }
 
         /// <summary>
-        /// Rotates oldest item out, replacing with preloaded item (non-blocking).
-        /// If no preloaded item ready, skips rotation to keep processing going.
+        /// Rotates the oldest item out, replacing it with a preloaded item, once no <see cref="WithItem"/> use is running.
+        /// If no preloaded item is ready, skips rotation to keep processing going. Returns whether it rotated.
         /// </summary>
-        public void RotateOldest()
+        public bool RotateOldest()
         {
             // If pool covers all items, no need to rotate
             if (allMetadata.Count <= currentLoadedCount)
-                return;
+                return false;
 
             // Try non-blocking get of preloaded item
             if (!preloadedQueue.TryDequeue(out PoolEntry newEntry))
             {
                 // No preloaded item ready, skip rotation to avoid blocking
-                return;
+                return false;
             }
 
-            lock (poolLock)
+            itemLock.EnterWriteLock();
+            try
             {
-                // Remove from preloading set now that we've dequeued it
-                preloadingIndices.Remove(newEntry.MetadataIndex);
+                lock (poolLock)
+                {
+                    // Remove from preloading set now that we've dequeued it
+                    preloadingIndices.Remove(newEntry.MetadataIndex);
 
-                // Get oldest slot
-                int oldestSlot = loadOrder.Dequeue();
-                PoolEntry oldEntry = loadedPool[oldestSlot];
+                    // Get oldest slot
+                    int oldestSlot = loadOrder.Dequeue();
+                    PoolEntry oldEntry = loadedPool[oldestSlot];
 
-                // Dispose old item
-                oldEntry.Item?.Dispose();
+                    // Dispose old item
+                    oldEntry.Item?.Dispose();
 
-                // Instant swap with preloaded
-                loadedPool[oldestSlot] = newEntry;
+                    // Instant swap with preloaded
+                    loadedPool[oldestSlot] = newEntry;
 
-                // Re-enqueue as newest
-                loadOrder.Enqueue(oldestSlot);
+                    // Re-enqueue as newest
+                    loadOrder.Enqueue(oldestSlot);
+                }
             }
+            finally
+            {
+                itemLock.ExitWriteLock();
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -228,7 +254,19 @@ namespace Warp.Tools.Async
                     }
 
                     // This blocks if preload queue is full
-                    preloadedQueue.Enqueue(entry, preloaderCancellation.Token);
+                    try
+                    {
+                        preloadedQueue.Enqueue(entry, preloaderCancellation.Token);
+                    }
+                    catch
+                    {
+                        lock (poolLock)
+                        {
+                            preloadingIndices.Remove(metadataIndex);
+                        }
+                        entry.Item?.Dispose();
+                        throw;
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -267,27 +305,41 @@ namespace Warp.Tools.Async
             }
         }
 
+        /// <summary>Stops the preloader, waiting for a load in progress, and disposes every item: loaded, preloaded or in hand.</summary>
         public void Dispose()
         {
-            preloaderCancellation?.Cancel();
+            if (disposed)
+                return;
+            disposed = true;
+
+            preloaderCancellation.Cancel();
 
             try
             {
-                preloaderTask?.Wait(1000);
+                preloaderTask.Wait();
             }
-            catch { }
+            catch (AggregateException) { }
 
-            preloaderCancellation?.Dispose();
-            preloadedQueue?.Dispose();
+            while (preloadedQueue.TryDequeue(out PoolEntry preloaded))
+                preloaded.Item?.Dispose();
 
-            // Dispose all loaded items
-            if (loadedPool != null)
+            preloaderCancellation.Dispose();
+            preloadedQueue.Dispose();
+
+            itemLock.EnterWriteLock();
+            try
             {
                 for (int i = 0; i < currentLoadedCount; i++)
                 {
                     loadedPool[i]?.Item?.Dispose();
                 }
             }
+            finally
+            {
+                itemLock.ExitWriteLock();
+            }
+
+            itemLock.Dispose();
         }
     }
 }
