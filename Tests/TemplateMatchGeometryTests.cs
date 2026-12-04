@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using Warp;
 using Warp.Tools;
@@ -7,7 +8,7 @@ using Xunit;
 
 namespace Tests;
 
-/// <summary>Tests use the managed interpolants only; no NativeAcceleration dependency.</summary>
+/// <summary>Tests run with and without NativeAcceleration; without it, every interpolant is managed.</summary>
 public class TemplateMatchGeometryTests
 {
     [Theory]
@@ -65,6 +66,27 @@ public class TemplateMatchGeometryTests
                 double finiteDifference = (grid.GetInterpolatedOld(Point(plus)) - grid.GetInterpolatedOld(Point(minus))) / (plus[axis] - minus[axis]);
                 Close(finiteDifference, analytic[axis], 0.002);
             }
+        }
+    }
+
+    // Evaluation goes through the native library where it loads and through the managed interpolant where it does not;
+    // either way it is the reference multilinear interpolation: below 0 it extrapolates linearly; only the high side clamps.
+    [Fact]
+    public void InterpolationAgreesWithTheReferenceWhicheverLibraryEvaluatesIt()
+    {
+        var random = new Random(3307);
+        var dims = new int4(5, 4, 3, 6);
+        var values = new float[dims.Elements()];
+        for (int i = 0; i < values.Length; i++) values[i] = (float)(random.NextDouble() * 10 - 5);
+        var grid = new LinearGrid4D(dims, values);
+        var points = Enumerable.Range(0, 200).Select(_ => new float4((float)(random.NextDouble() * 1.4 - .2), (float)(random.NextDouble() * 1.4 - .2),
+                                                                     (float)(random.NextDouble() * 1.4 - .2), (float)(random.NextDouble() * 1.4 - .2))).ToArray();
+        float[] batch = grid.GetInterpolated(points);
+        for (int i = 0; i < points.Length; i++)
+        {
+            double expected = grid.GetInterpolatedOld(points[i]);
+            Close(expected, grid.GetInterpolated(points[i]), 3e-6);
+            Close(expected, batch[i], 3e-6);
         }
     }
 

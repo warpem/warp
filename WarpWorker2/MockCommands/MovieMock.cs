@@ -91,6 +91,8 @@ static partial class WorkerProcess
         Console.WriteLine($"[MOCK] Synthetic motion for {path}");
     }
 
+    const float MockAverageLevel=2;
+
     [MockCommand(WorkerCommandNames.MovieExportMovie)]
     static void MockMovieExportMovie(NamedSerializableObject command)
     {
@@ -99,11 +101,12 @@ static partial class WorkerProcess
         var movie=new Movie(path);movie.ThrowIfMetaUnreadable();
         uint seed=MockSeed(path);float sampling=MockSampling(options.BinnedPixelSizeMean);options.Dimensions=MockStackDims.MultXY(sampling);
         int3 dims=new(MockStackDims.X,MockStackDims.Y,1);
-        if(options.DoAverage)MockWriteMrc(movie.AveragePath,dims,sampling,(x,y,z)=>MockMicrograph(seed,x,y,dims.X,dims.Y));
+        // Summed frames hold counts: the averages sit on a positive level, as the tilt-series intensity walk expects.
+        if(options.DoAverage)MockWriteMrc(movie.AveragePath,dims,sampling,(x,y,z)=>MockAverageLevel+MockMicrograph(seed,x,y,dims.X,dims.Y));
         if(options.DoDenoise)
         {
             int frames=MockStackDims.Z-Math.Max(0,options.SkipFirstN)-Math.Max(0,options.SkipLastN);
-            if(frames>=2){MockWriteMrc(movie.AverageOddPath,dims,sampling,(x,y,z)=>MockMicrograph(seed,x,y,dims.X,dims.Y,.3f,1));MockWriteMrc(movie.AverageEvenPath,dims,sampling,(x,y,z)=>MockMicrograph(seed,x,y,dims.X,dims.Y,.3f,2));}
+            if(frames>=2){MockWriteMrc(movie.AverageOddPath,dims,sampling,(x,y,z)=>MockAverageLevel+MockMicrograph(seed,x,y,dims.X,dims.Y,.3f,1));MockWriteMrc(movie.AverageEvenPath,dims,sampling,(x,y,z)=>MockAverageLevel+MockMicrograph(seed,x,y,dims.X,dims.Y,.3f,2));}
             else{File.Delete(movie.AverageOddPath);File.Delete(movie.AverageEvenPath);File.Delete(movie.DenoiseTrainingOddPath);File.Delete(movie.DenoiseTrainingEvenPath);}
         }
         movie.OptionsMovieExport=options;MockPause();movie.SaveMeta();Console.WriteLine($"[MOCK] Synthetic average/halves for {path}");

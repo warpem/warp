@@ -22,7 +22,8 @@ public sealed class ExternalProcesses
 
     /// <summary>
     /// Starts <paramref name="info"/>, forwards each line of its standard output and error to <paramref name="output"/>,
-    /// and waits for it to exit. A nonzero exit code throws, naming the tool as <paramref name="name"/>.
+    /// and waits for it to exit. A nonzero exit code throws an <see cref="ExternalToolException"/> naming the tool as
+    /// <paramref name="name"/>.
     /// </summary>
     public void Run(ProcessStartInfo info, string name, Action<string> output)
     {
@@ -54,7 +55,7 @@ public sealed class ExternalProcesses
         }
 
         if (process.ExitCode != 0)
-            throw new Exception($"{name} exited with code {process.ExitCode}");
+            throw new ExternalToolException(name, process.ExitCode);
     }
 
     /// <summary>Kills every running tool with its descendants, waits up to <paramref name="timeout"/> for them to exit, and refuses new ones.</summary>
@@ -128,4 +129,10 @@ public sealed class ExternalProcesses
         }
         return fileName;
     }
+}
+
+/// <summary>An external tool ran and exited with a nonzero code.</summary>
+public sealed class ExternalToolException(string name, int exitCode) : Exception($"{name} exited with code {exitCode}")
+{
+    public int ExitCode { get; } = exitCode;
 }

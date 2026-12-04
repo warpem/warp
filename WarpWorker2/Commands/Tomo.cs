@@ -171,17 +171,17 @@ static partial class WorkerProcess
         }
     }
 
-    /// <summary>The series' tomogram at <paramref name="pixelSize"/> and, where it exists, its denoised counterpart, each with the PNG beside it. A missing tomogram throws.</summary>
+    /// <summary>The series' tomogram at <paramref name="pixelSize"/> and, where it exists, its denoised counterpart, each with its slab thumbnail's path. A missing tomogram throws.</summary>
     static IEnumerable<(string Tomogram, string Png)> SlabThumbnailTargets(string seriesPath, decimal pixelSize)
     {
         var T = new TiltSeries(seriesPath);
         string Raw = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionTomogramPath(T.RootName, pixelSize));
         if (!File.Exists(Raw))
             throw new FileNotFoundException($"Reconstruction not found at {Raw}", Raw);
-        var Targets = new List<(string, string)> { (Raw, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionThumbnailPath(T.RootName, pixelSize))) };
+        var Targets = new List<(string, string)> { (Raw, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionSlabThumbnailPath(T.RootName, pixelSize))) };
         string Denoised = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedTomogramPath(T.RootName, pixelSize));
         if (File.Exists(Denoised))
-            Targets.Add((Denoised, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedThumbnailPath(T.RootName, pixelSize))));
+            Targets.Add((Denoised, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedSlabThumbnailPath(T.RootName, pixelSize))));
         return Targets;
     }
 

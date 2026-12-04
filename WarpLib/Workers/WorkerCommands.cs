@@ -204,7 +204,8 @@ namespace Warp.Workers
         /// <summary>
         /// Writes PNGs of a central slab <paramref name="slabVoxels"/> thick (<see cref="Warp.Tools.TomogramSlab"/>), at most
         /// <paramref name="maxSize"/> pixels on a side, of the series' tomogram at <paramref name="pixelSize"/> and of its denoised
-        /// counterpart where that exists, beside each tomogram.
+        /// counterpart where that exists, beside each tomogram (<see cref="TiltSeries.ToReconstructionSlabThumbnailPath"/>,
+        /// <see cref="TiltSeries.ToReconstructionDenoisedSlabThumbnailPath"/>); the reconstruction's own preview stays.
         /// </summary>
         public static NamedSerializableObject TomoSlabThumbnails(
             string path, decimal pixelSize, int maxSize, int slabVoxels) =>

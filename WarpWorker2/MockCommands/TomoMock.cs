@@ -425,7 +425,7 @@ static partial class WorkerProcess
     static void MockMissAlignmentTool(System.Diagnostics.ProcessStartInfo info, string path)
     {
         if (MockVariant(path, "missfail"))
-            throw new Exception($"{info.FileName} exited with code 1");
+            throw new ExternalToolException(info.FileName, 1);
 
         string directory = info.WorkingDirectory;
         string name = Path.GetFileName(path), rootName = Path.GetFileNameWithoutExtension(path);

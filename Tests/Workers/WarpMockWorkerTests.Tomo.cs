@@ -162,9 +162,12 @@ public sealed partial class WarpMockWorkerTests
 
         // Slab thumbnails and denoising
         var slab = TomogramSlab.RenderFile(tomogram, 5, 64);
-        string denoisedThumbnail = TomoOutput(path, TiltSeries.ToReconstructionDenoisedThumbnailPath("tsA", TomoPixel));
+        string slabThumbnail = TomoOutput(path, TiltSeries.ToReconstructionSlabThumbnailPath("tsA", TomoPixel));
+        string denoisedThumbnail = TomoOutput(path, TiltSeries.ToReconstructionDenoisedSlabThumbnailPath("tsA", TomoPixel));
         RunTask("slab-raw", [WorkerCommands.TomoSlabThumbnails(path, TomoPixel, 64, 5)]);
-        ValidatePng(rawThumbnail, slab.Width, slab.Height);
+        ValidatePng(slabThumbnail, slab.Width, slab.Height);
+        // The reconstruction's own preview is left as it was.
+        ValidatePng(rawThumbnail, 200, 150);
         Assert.True(slab.Width <= 64 && slab.Height <= 64);
         Assert.False(File.Exists(denoisedThumbnail));
 
@@ -286,7 +289,7 @@ public sealed partial class WarpMockWorkerTests
         Assert.Equal(6, File.ReadAllLines(Path.Combine(series.TiltStackDir, series.RootName + ".tlt")).Length);
     }
 
-    [NativeCpuFact]
+    [Fact]
     public void ImportedMockAlignmentsCarryTheirAxisAndOffsets()
     {
         Directory.CreateDirectory(root);
@@ -348,8 +351,9 @@ public sealed partial class WarpMockWorkerTests
         string failPath = Run("tsMissfail", "crash");
         byte[] failXml = File.ReadAllBytes(new TiltSeries(failPath).XMLPath);
         string failResult = Path.Combine(root, "missalignment-results", "tsMissfail.json");
-        Assert.Contains("miss-alignment exited with code 1", TomoFailure("crash", [WorkerCommands.TomoMissAlignment(failPath, "miss-alignment", config, TomoPixel, TomoVolume, failResult)]));
-        Assert.False(File.Exists(failResult));
+        // The tool's own failure is its result; the task succeeds.
+        RunTask("crash", [WorkerCommands.TomoMissAlignment(failPath, "miss-alignment", config, TomoPixel, TomoVolume, failResult)]);
+        Assert.Equal("miss-alignment exited with code 1", MissAlignmentResult.Load(failResult).Error);
         Assert.Equal(failXml, File.ReadAllBytes(new TiltSeries(failPath).XMLPath));
     }
 

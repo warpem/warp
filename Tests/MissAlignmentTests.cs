@@ -255,12 +255,13 @@ public sealed class MissAlignmentTests : IDisposable
             """);
         var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
 
-        var error = Assert.Throws<Exception>(() => RunTool(series, tool, output));
+        MissAlignmentResult result = RunTool(series, tool, output);
 
-        Assert.Equal("MissAlignment exited with code 1", error.Message);
+        Assert.Equal("MissAlignment exited with code 1", result.Error);
+        Assert.Equal((0, 0), (result.StepsTotal, result.StepsFailed));
         Assert.Contains("out of memory", output);
         Assert.Equal(original, File.ReadAllBytes(series.XMLPath));
-        Assert.False(File.Exists(Path.Combine(root, "result.json")));
+        Assert.Equal(result.Error, MissAlignmentResult.Load(Path.Combine(root, "result.json")).Error);
     }
 
     [Fact]
@@ -270,12 +271,11 @@ public sealed class MissAlignmentTests : IDisposable
         TiltSeries series = Series();
         byte[] original = File.ReadAllBytes(series.XMLPath);
 
-        Assert.Contains("did not rewrite", Assert.Throws<InvalidDataException>(() => RunTool(series, Tool("mkdir iter1 iter2"), new())).Message);
-        Assert.Contains("no refinement steps", Assert.Throws<InvalidDataException>(() =>
-            RunTool(series, Tool($"printf '%s' '{RefinedXml([11, 22, 33, 44, 150], PreviousY, "")}' > {series.RootName}.xml"), new())).Message);
+        Assert.Contains("did not rewrite", RunTool(series, Tool("mkdir iter1 iter2"), new()).Error);
+        Assert.Contains("no refinement steps", RunTool(series, Tool($"printf '%s' '{RefinedXml([11, 22, 33, 44, 150], PreviousY, "")}' > {series.RootName}.xml"), new()).Error);
 
         Assert.Equal(original, File.ReadAllBytes(series.XMLPath));
-        Assert.False(File.Exists(Path.Combine(root, "result.json")));
+        Assert.Contains("no refinement steps", MissAlignmentResult.Load(Path.Combine(root, "result.json")).Error);
     }
 
     MissAlignmentResult RunTool(TiltSeries series, string tool, System.Collections.Concurrent.ConcurrentQueue<string> output)

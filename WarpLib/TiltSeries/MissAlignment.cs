@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.XPath;
 using Warp.Tools;
+using Warp.Workers;
 using ZLinq;
 
 namespace Warp;
@@ -87,12 +88,16 @@ public sealed record MissAlignmentTilt(int Index, float Angle, bool Used, float 
 /// The outcome of a MissAlignment run on one series. A step is one refinement iteration; it failed when its final loss
 /// is not finite or absent, in which case MissAlignment kept the alignment it started that step with.
 /// <see cref="MedianCorrectionAngstrom"/> is the median length of the axis offset corrections over used tilts, null
-/// when no tilt is used. <see cref="FailedSteps"/> are 1-based iteration numbers.
+/// when no tilt is used. <see cref="FailedSteps"/> are 1-based iteration numbers. <see cref="Error"/> says why the tool
+/// itself failed, exiting with an error or leaving no usable refinement; the series is then unchanged and the other
+/// values are empty.
 /// </summary>
 public sealed record MissAlignmentResult(int StepsTotal, int StepsFailed, IReadOnlyList<int> FailedSteps, float? MedianCorrectionAngstrom,
-                                         IReadOnlyList<MissAlignmentTilt> Tilts)
+                                         IReadOnlyList<MissAlignmentTilt> Tilts, string Error = "")
 {
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static MissAlignmentResult Failed(string error) => new(0, 0, [], null, [], error);
 
     /// <summary>Atomic, so a reader never sees half a file.</summary>
     public void Save(string path)
@@ -158,8 +163,10 @@ public static class MissAlignment
 
     /// <summary>
     /// One run on the series at <paramref name="seriesPath"/>: prepares its working folder, runs the tool on the GPU
-    /// <paramref name="device"/> through <paramref name="runTool"/>, which throws if the tool fails, and collects the
-    /// result into the series' metadata as it is on disk after the run.
+    /// <paramref name="device"/> through <paramref name="runTool"/>, and collects the result into the series' metadata as
+    /// it is on disk after the run. The tool's own failure, an <see cref="ExternalToolException"/> from
+    /// <paramref name="runTool"/> or a refinement <see cref="Collect"/> rejects, is saved as a result with an
+    /// <see cref="MissAlignmentResult.Error"/> and leaves the series unchanged; anything else throws.
     /// </summary>
     /// <param name="parentVisibleDevices">The worker's own CUDA_VISIBLE_DEVICES, see <see cref="VisibleDevices"/>.</param>
     public static MissAlignmentResult Run(string seriesPath, string executable, string configPath, decimal stackPixelSize,
@@ -175,11 +182,19 @@ public static class MissAlignment
             info.ArgumentList.Add(argument);
         // MissAlignment otherwise spreads over every visible device.
         info.Environment["CUDA_VISIBLE_DEVICES"] = VisibleDevices(parentVisibleDevices, device);
-        runTool(info);
+        string error = null;
+        try { runTool(info); }
+        catch (ExternalToolException e) { error = e.Message; }
 
         var current = new TiltSeries(seriesPath);
         current.ThrowIfMetaUnreadable();
-        return Collect(current, work, resultPath);
+        if (error == null)
+            try { return Collect(current, work, resultPath); }
+            catch (Exception e) when (e is FileNotFoundException or InvalidDataException) { error = e.Message; }
+
+        var failed = MissAlignmentResult.Failed(error);
+        failed.Save(resultPath);
+        return failed;
     }
 
     /// <summary>

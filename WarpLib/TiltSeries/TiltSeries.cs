@@ -55,6 +55,8 @@ namespace Warp
         public string ReconstructionDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionDirName);
         public static string ToReconstructionTomogramPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + ".mrc");
         public static string ToReconstructionThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + ".png");
+        /// <summary>The slab thumbnail TomoSlabThumbnails renders, apart from the reconstruction's own preview.</summary>
+        public static string ToReconstructionSlabThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + "_slab.png");
 
         public static readonly string ReconstructionDeconvDirName = IOPath.Combine(ReconstructionDirName, "deconv");
         public string ReconstructionDeconvDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionDeconvDirName);
@@ -71,7 +73,7 @@ namespace Warp
         public static readonly string ReconstructionDenoisedDirName = "denoised";
         public string ReconstructionDenoisedDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionDenoisedDirName);
         public static string ToReconstructionDenoisedTomogramPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDenoisedDirName, ToTomogramWithPixelSize(name, pixelSize) + ".mrc");
-        public static string ToReconstructionDenoisedThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDenoisedDirName, ToTomogramWithPixelSize(name, pixelSize) + ".png");
+        public static string ToReconstructionDenoisedSlabThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDenoisedDirName, ToTomogramWithPixelSize(name, pixelSize) + "_slab.png");
 
         public static readonly string ReconstructionCTFDirName = IOPath.Combine(ReconstructionDirName, "ctf");
         public string ReconstructionCTFDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionCTFDirName);

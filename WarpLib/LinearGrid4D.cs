@@ -42,26 +42,31 @@ namespace Warp
         public float[] GetInterpolated(float4[] coords)
         {
             float[] Result = new float[coords.Length];
-            CPU.EvalLinear4Batch(Dimensions, Values, coords, coords.Length, Result);
+            GetInterpolated(coords, Result);
 
             return Result;
         }
 
         public Span<float> GetInterpolated(Span<float4> coords, Span<float> result)
         {
-            CPU.EvalLinear4Batch(Dimensions, Values, ref MemoryMarshal.GetReference(coords), coords.Length, ref MemoryMarshal.GetReference(result));
+            if (CPU.NativeAvailable)
+                CPU.EvalLinear4Batch(Dimensions, Values, ref MemoryMarshal.GetReference(coords), coords.Length, ref MemoryMarshal.GetReference(result));
+            else
+                for (int i = 0; i < coords.Length; i++)
+                    result[i] = GetInterpolatedWithGradient(coords[i], out _);
 
             return result;
         }
 
         public float GetInterpolated(float4 coords)
         {
-            return CPU.EvalLinear4(Dimensions, Values, coords);
+            return CPU.NativeAvailable ? CPU.EvalLinear4(Dimensions, Values, coords) : GetInterpolatedWithGradient(coords, out _);
         }
 
         /// <summary>Value and exact spatial gradient of the same multilinear
-        /// interpolant used by EvalLinear4. Gradient is with respect to normalized
-        /// X/Y/Z coordinates; time is held fixed.</summary>
+        /// interpolant used by EvalLinear4; without the native library,
+        /// GetInterpolated evaluates through it. Gradient is with respect to
+        /// normalized X/Y/Z coordinates; time is held fixed.</summary>
         public float GetInterpolatedWithGradient(float4 coords, out float3 gradient)
         {
             Span<int> dims = stackalloc int[] { Dimensions.X, Dimensions.Y, Dimensions.Z, Dimensions.W };
