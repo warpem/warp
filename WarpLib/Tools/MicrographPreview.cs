@@ -15,6 +15,21 @@ public static class MicrographPreview
     /// <param name="mask">Optional junk mask on any grid covering the same field (rows in MRC order, junk ≥ 0.5).</param>
     public static (float[] Gray, int Width, int Height) Render(float[] data, int width, int height, int maxSize, float[] mask = null, int maskWidth = 0, int maskHeight = 0)
     {
+        var (binned, w, h) = BoxBin(data, width, height, maxSize);
+        var (mean, sd) = ContrastStatistics(binned, w, h, mask == null ? null : Excluded(mask, maskWidth, maskHeight, w, h));
+        double low = mean - 2.5 * sd, scale = sd > 0 ? 255 / (5 * sd) : 0;
+        var gray = new float[binned.Length];
+        for (int i = 0; i < gray.Length; i++)
+            gray[i] = float.IsFinite(binned[i]) ? (float)Math.Clamp((binned[i] - low) * scale, 0, 255) : 0;
+        return (gray, w, h);
+    }
+
+    /// <summary>
+    /// Averages square blocks of finite values, with the smallest integer factor that brings the larger side down to
+    /// <paramref name="maxSize"/>; a block without finite values is NaN. Rows stay in their input order.
+    /// </summary>
+    public static (float[] Binned, int Width, int Height) BoxBin(float[] data, int width, int height, int maxSize)
+    {
         if (width < 1 || height < 1 || data.Length < (long)width * height) throw new ArgumentException("Data does not match the dimensions.");
         if (maxSize < 1) throw new ArgumentOutOfRangeException(nameof(maxSize));
         int factor = Math.Max(1, (int)Math.Ceiling(Math.Max(width, height) / (double)maxSize));
@@ -35,12 +50,7 @@ public static class MicrographPreview
                 binned[y * w + x] = count > 0 ? (float)(sum / count) : float.NaN;
             }
         });
-        var (mean, sd) = ContrastStatistics(binned, w, h, mask == null ? null : Excluded(mask, maskWidth, maskHeight, w, h));
-        double low = mean - 2.5 * sd, scale = sd > 0 ? 255 / (5 * sd) : 0;
-        var gray = new float[binned.Length];
-        for (int i = 0; i < gray.Length; i++)
-            gray[i] = float.IsFinite(binned[i]) ? (float)Math.Clamp((binned[i] - low) * scale, 0, 255) : 0;
-        return (gray, w, h);
+        return (binned, w, h);
     }
 
     /// <summary>

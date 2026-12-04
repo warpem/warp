@@ -8,6 +8,17 @@ namespace Warp;
 
 public partial class TiltSeries
 {
+    /// <summary>Subtomogram <paramref name="particle"/> (0-based, in input order).</summary>
+    public string SubtomoPath(ProcessingOptionsTomoSubReconstruction options, int particle) =>
+        System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{particle:D7}_{options.BinnedPixelSizeMean:F2}A.mrc");
+
+    /// <summary>The 3D CTF of subtomogram <paramref name="particle"/>, in Fourier-space half layout.</summary>
+    public string SubtomoCTFPath(ProcessingOptionsTomoSubReconstruction options, int particle) =>
+        System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{particle:D7}_ctf_{options.BinnedPixelSizeMean:F2}A.mrc");
+
+    public string SubtomoAveragePath(ProcessingOptionsTomoSubReconstruction options) =>
+        System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{options.BinnedPixelSizeMean:F2}A_average.mrc");
+
     public void ReconstructSubtomos(ProcessingOptionsTomoSubReconstruction options, float3[] positions, float3[] angles)
     {
         int GPUID = GPU.GetDevice();
@@ -198,7 +209,7 @@ public partial class TiltSeries
 
                 SumAllParticles[threadID].Add(VolumeCropped[threadID]);
 
-                WriteInBackground(VolumeCropped[threadID], System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{p:D7}_{options.BinnedPixelSizeMean:F2}A.mrc"));
+                WriteInBackground(VolumeCropped[threadID], SubtomoPath(options, p));
 
                 #endregion
 
@@ -265,7 +276,7 @@ public partial class TiltSeries
                     VolumeCTFCropped[threadID].Multiply(SubtomoSparsityMask[threadID]);
                 }
 
-                WriteInBackground(VolumeCTFCropped[threadID], System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{p:D7}_ctf_{options.BinnedPixelSizeMean:F2}A.mrc"));
+                WriteInBackground(VolumeCTFCropped[threadID], SubtomoCTFPath(options, p));
 
                 #endregion
 
@@ -281,7 +292,7 @@ public partial class TiltSeries
                 SumAllParticles[0].Add(SumAllParticles[i]);
             SumAllParticles[0].Multiply(1f / Math.Max(1, positions.Length / NTilts));
 
-            SumAllParticles[0].WriteMRC16b(System.IO.Path.Combine(SubtomoDir, $"{RootName}{options.Suffix}_{options.BinnedPixelSizeMean:F2}A_average.mrc"), (float)options.BinnedPixelSizeMean, true);
+            SumAllParticles[0].WriteMRC16b(SubtomoAveragePath(options), (float)options.BinnedPixelSizeMean, true);
         }
 
         #region Teardown

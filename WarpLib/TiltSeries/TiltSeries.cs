@@ -89,6 +89,9 @@ namespace Warp
             IOPath.Combine(ToParticleSeriesDirPath(Helper.PathToName(path)), $"{Helper.PathToName(path)}_{angpix:F2}A_{id:D6}.mrcs");
         public string ParticleSeriesDir => IOPath.Combine(ProcessingDirectoryName, ParticleSeriesDirName, RootName);
 
+        public static readonly string MissAlignmentDirName = "missalignment";
+        public string MissAlignmentDir => IOPath.Combine(ProcessingDirectoryName, MissAlignmentDirName, RootName);
+
         #endregion
 
         #region Runtime dimensions
@@ -1482,6 +1485,23 @@ namespace Warp
             }
         }
 
+        /// <summary>
+        /// Sets the detector size and the rounding factors from the raw tilt movies' dimensions at the options' pixel size,
+        /// and returns the dimensions the tilts are scaled to: the raw size over the downsampling factor, rounded to even.
+        /// </summary>
+        public int2 SetScaledImageGeometry(ProcessingOptionsBase options, int3 rawDimensions)
+        {
+            ImageDimensionsPhysical = new float2(rawDimensions.X, rawDimensions.Y) * (float)options.PixelSizeMean;
+
+            int2 DimsScaled = new int2((int)Math.Round(rawDimensions.X / (float)options.DownsampleFactor / 2) * 2,
+                                        (int)Math.Round(rawDimensions.Y / (float)options.DownsampleFactor / 2) * 2);
+
+            SizeRoundingFactors = new float3(DimsScaled.X / (rawDimensions.X / (float)options.DownsampleFactor),
+                                             DimsScaled.Y / (rawDimensions.Y / (float)options.DownsampleFactor),
+                                             1);
+            return DimsScaled;
+        }
+
         /// <param name="keepOnDevice">Leave the scaled tilts on the GPU (as their current copy) instead of downloading
         /// them, for callers that work on them there; otherwise they are on the host.</param>
         public void LoadMovieData(ProcessingOptionsBase options, out Movie[] movies, out Image[] movieData, bool doOddEven, out Image[] movieDataOdd, out Image[] movieDataEven, bool useDenoised = false, bool keepOnDevice = false)
@@ -1499,14 +1519,7 @@ namespace Warp
 
             MapHeader Header = MapHeader.ReadFromFile(movies[0].DataPath);
 
-            ImageDimensionsPhysical = new float2(Header.Dimensions.X, Header.Dimensions.Y) * (float)options.PixelSizeMean;
-
-            int2 DimsScaled = new int2((int)Math.Round(Header.Dimensions.X / (float)options.DownsampleFactor / 2) * 2,
-                                        (int)Math.Round(Header.Dimensions.Y / (float)options.DownsampleFactor / 2) * 2);
-
-            SizeRoundingFactors = new float3(DimsScaled.X / (Header.Dimensions.X / (float)options.DownsampleFactor),
-                                             DimsScaled.Y / (Header.Dimensions.Y / (float)options.DownsampleFactor),
-                                             1);
+            int2 DimsScaled = SetScaledImageGeometry(options, Header.Dimensions);
 
             Header = MapHeader.ReadFromFile(useDenoised ? movies[0].AverageDenoisedPath : movies[0].AveragePath);
             if (Header.Dimensions.Z > 1)
@@ -1817,6 +1830,7 @@ namespace Warp
 
         public override void LoadMeta()
         {
+            MetaLoadError = null;
             if (!File.Exists(XMLPath))
                 return;
 
@@ -2099,8 +2113,9 @@ namespace Warp
                     #endregion
                 }
             }
-            catch
+            catch (Exception e)
             {
+                MetaLoadError = e;
                 return;
             }
         }
@@ -2122,7 +2137,7 @@ namespace Warp
                 Writer.WriteAttributeString("DataDirectory", DataDirectoryName ?? "");
 
                 Writer.WriteAttributeString("AreAnglesInverted", AreAnglesInverted.ToString());
-                Writer.WriteAttributeString("PlaneNormal", PlaneNormal.ToString());
+                Writer.WriteAttributeString("PlaneNormal", PlaneNormal.ToString(CultureInfo.InvariantCulture));
 
                 Writer.WriteAttributeString("LevelAngleX", LevelAngleX.ToString(CultureInfo.InvariantCulture));
                 Writer.WriteAttributeString("LevelAngleY", LevelAngleY.ToString(CultureInfo.InvariantCulture));
@@ -2132,8 +2147,8 @@ namespace Warp
 
                 Writer.WriteAttributeString("MagnificationCorrection", MagnificationCorrection.ToString());
                 
-                Writer.WriteAttributeString("ImageDimensionsAngstrom", ImageDimensionsPhysical.ToString());
-                Writer.WriteAttributeString("VolumeDimensionsAngstrom", VolumeDimensionsPhysical.ToString());
+                Writer.WriteAttributeString("ImageDimensionsAngstrom", ImageDimensionsPhysical.ToString(CultureInfo.InvariantCulture));
+                Writer.WriteAttributeString("VolumeDimensionsAngstrom", VolumeDimensionsPhysical.ToString(CultureInfo.InvariantCulture));
 
                 Writer.WriteAttributeString("UnselectFilter", UnselectFilter.ToString());
                 Writer.WriteAttributeString("UnselectManual", UnselectManual.ToString());
@@ -2157,15 +2172,15 @@ namespace Warp
                 Writer.WriteEndElement();
 
                 Writer.WriteStartElement("AxisAngle");
-                Writer.WriteString(string.Join("\n", TiltAxisAngles.Select(v => v.ToString()).ToArray()));
+                Writer.WriteString(string.Join("\n", TiltAxisAngles.Select(v => v.ToString(CultureInfo.InvariantCulture)).ToArray()));
                 Writer.WriteEndElement();
 
                 Writer.WriteStartElement("AxisOffsetX");
-                Writer.WriteString(string.Join("\n", TiltAxisOffsetX.Select(v => v.ToString()).ToArray()));
+                Writer.WriteString(string.Join("\n", TiltAxisOffsetX.Select(v => v.ToString(CultureInfo.InvariantCulture)).ToArray()));
                 Writer.WriteEndElement();
 
                 Writer.WriteStartElement("AxisOffsetY");
-                Writer.WriteString(string.Join("\n", TiltAxisOffsetY.Select(v => v.ToString()).ToArray()));
+                Writer.WriteString(string.Join("\n", TiltAxisOffsetY.Select(v => v.ToString(CultureInfo.InvariantCulture)).ToArray()));
                 Writer.WriteEndElement();
 
                 Writer.WriteStartElement("MoviePath");
@@ -2173,7 +2188,7 @@ namespace Warp
                 Writer.WriteEndElement();
 
                 Writer.WriteStartElement("FOVFraction");
-                Writer.WriteString(string.Join("\n", FOVFraction.Select(v => v.ToString()).ToArray()));
+                Writer.WriteString(string.Join("\n", FOVFraction.Select(v => v.ToString(CultureInfo.InvariantCulture)).ToArray()));
                 Writer.WriteEndElement();
 
                 #endregion
@@ -2548,6 +2563,12 @@ namespace Warp
     public abstract class TomoProcessingOptionsBase : ProcessingOptionsBase
     {
         public float3 DimensionsPhysical => Dimensions * (float)PixelSizeMean;
+
+        /// <summary>The volume's dimensions in voxels at <see cref="ProcessingOptionsBase.BinnedPixelSizeMean"/>, each rounded to even.</summary>
+        /// <remarks>A method rather than a property, so serialized options do not carry it.</remarks>
+        public int3 BinnedVolumeDimensions() => new int3((int)Math.Round(DimensionsPhysical.X / (float)BinnedPixelSizeMean / 2) * 2,
+                                                         (int)Math.Round(DimensionsPhysical.Y / (float)BinnedPixelSizeMean / 2) * 2,
+                                                         (int)Math.Round(DimensionsPhysical.Z / (float)BinnedPixelSizeMean / 2) * 2);
 
         public override bool Equals(object obj)
         {

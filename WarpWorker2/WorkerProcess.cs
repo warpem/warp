@@ -86,12 +86,14 @@ namespace WarpWorker2
         /// Ends this process from a thread other than the stuck main one, after <paramref name="records"/> or
         /// <see cref="EndRecordsTimeoutMs"/>, whichever comes first. Nothing goes to the console, whose lock the main thread
         /// may hold; nor Environment.Exit, whose handlers and finalizers can block on what that thread holds. An exclusive
-        /// task's GPU marker is cleared by the next worker that finds this process gone.
+        /// task's GPU marker is cleared by the next worker that finds this process gone. External tools the task runs are
+        /// killed first, so none still writes to the task's folders or holds the GPU when a retry starts.
         /// </summary>
         /// <param name="revoked">Ends with exit code 0, as a worker whose claim is revoked does from the main thread, so a pool
         /// that relaunches failed workers does not relaunch this one. _exit runs no handlers either.</param>
         static void EndProcess(Action records, bool revoked = false)
         {
+            try { Children.EndAll(TimeSpan.FromSeconds(5)); } catch { }
             var recording = new System.Threading.Thread(() => { try { records(); } catch { } }) { IsBackground = true, Name = "worker-end" };
             recording.Start();
             recording.Join(EndRecordsTimeoutMs);

@@ -192,6 +192,24 @@ namespace Warp.Workers
             string path, ProcessingOptionsTomoDenoise options) =>
             new(WorkerCommandNames.TomoDenoise, path, options);
 
+        /// <summary>
+        /// Refines one series' alignment with MissAlignment's <c>infer</c> (<see cref="MissAlignment"/>): <paramref name="executable"/>
+        /// runs <paramref name="configPath"/> on a private copy of the series' metadata, preparing stacks at
+        /// <paramref name="stackPixelSize"/> (Å/px), and writes a <see cref="MissAlignmentResult"/> to <paramref name="resultPath"/>.
+        /// </summary>
+        public static NamedSerializableObject TomoMissAlignment(
+            string path, string executable, string configPath, decimal stackPixelSize, float3 volumeDimensionsPhysical, string resultPath) =>
+            new(WorkerCommandNames.TomoMissAlignment, path, executable, configPath, stackPixelSize, volumeDimensionsPhysical, resultPath);
+
+        /// <summary>
+        /// Writes PNGs of a central slab <paramref name="slabVoxels"/> thick (<see cref="Warp.Tools.TomogramSlab"/>), at most
+        /// <paramref name="maxSize"/> pixels on a side, of the series' tomogram at <paramref name="pixelSize"/> and of its denoised
+        /// counterpart where that exists, beside each tomogram.
+        /// </summary>
+        public static NamedSerializableObject TomoSlabThumbnails(
+            string path, decimal pixelSize, int maxSize, int slabVoxels) =>
+            new(WorkerCommandNames.TomoSlabThumbnails, path, pixelSize, maxSize, slabVoxels);
+
         public static NamedSerializableObject TomoPeakAlign(
             string path, ProcessingOptionsTomoPeakAlign options,
             string templatePath, float3[] positions, float3[] angles) =>
@@ -301,6 +319,8 @@ namespace Warp.Workers
         public const string TomoAutoLevel = "TomoAutoLevel";
         public const string LoadTomoDenoiser = "LoadTomoDenoiser";
         public const string TomoDenoise = "TomoDenoise";
+        public const string TomoMissAlignment = "TomoMissAlignment";
+        public const string TomoSlabThumbnails = "TomoSlabThumbnails";
         public const string TrainTomoDenoiser = "TrainTomoDenoiser";
         public const string EstimateDefocusHand = "EstimateDefocusHand";
         public const string TomoPeakAlign = "TomoPeakAlign";

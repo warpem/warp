@@ -21,6 +21,89 @@ public partial class TiltSeries
         MatchLargeVolumeCore(options, template, progressCallback, comparison);
     }
 
+    /// <summary>The coarse search's best score per voxel.</summary>
+    public string MatchCorrelationPath(ProcessingOptionsTomoFullMatch options) =>
+        IOPath.Combine(MatchingDir, ToTomogramWithPixelSize(Path, options.BinnedPixelSizeMean) + "_" + options.TemplateName + "_corr.mrc");
+
+    /// <summary>The coarse search's orientation index per voxel.</summary>
+    public string MatchAngleIDPath(ProcessingOptionsTomoFullMatch options) =>
+        IOPath.Combine(MatchingDir, ToTomogramWithPixelSize(Path, options.BinnedPixelSizeMean) + "_" + options.TemplateName + "_angleid.mrc");
+
+    /// <summary>The peak table: positions as fractions of the volume, angles in degrees, scores.</summary>
+    public string MatchTablePath(ProcessingOptionsTomoFullMatch options)
+    {
+        string NameWithRes = ToTomogramWithPixelSize(Path, options.BinnedPixelSizeMean);
+        return IOPath.Combine(MatchingDir, string.IsNullOrWhiteSpace(options.OverrideSuffix) ?
+                                               $"{NameWithRes}_{options.TemplateName}.star" :
+                                               $"{NameWithRes}{options.OverrideSuffix ?? ""}.star");
+    }
+
+    /// <summary>
+    /// The candidate peaks the table keeps, as indices in Z, Y, X order of their voxels: greedily by descending score, each
+    /// at least <paramref name="peakDistance"/> Å from those kept before it, at most <paramref name="nResults"/>.
+    /// </summary>
+    public static int[] SelectMatchPeaks(int3[] voxels, float[] scores, decimal pixelSize, decimal peakDistance, int nResults)
+    {
+        var separated = new List<int>();
+        float distanceSquared = (float)(peakDistance * peakDistance);
+        float3 At(int i) => new float3(voxels[i]) * (float)pixelSize;
+        foreach (int candidate in Enumerable.Range(0, voxels.Length).OrderByDescending(i => scores[i]))
+        {
+            if (separated.Any(i => (At(i) - At(candidate)).LengthSq() < distanceSquared)) continue;
+            separated.Add(candidate);
+            if (separated.Count == nResults) break;
+        }
+        return separated.OrderBy(i => voxels[i].Z).ThenBy(i => voxels[i].Y).ThenBy(i => voxels[i].X).ToArray();
+    }
+
+    /// <summary>The peak table's columns; a comparison against <paramref name="decoys"/> decoy templates adds its scores.</summary>
+    public static string[] MatchTableColumns(int decoys) =>
+        new[]
+        {
+            "rlnCoordinateX",
+            "rlnCoordinateY",
+            "rlnCoordinateZ",
+            "rlnAngleRot",
+            "rlnAngleTilt",
+            "rlnAnglePsi",
+            "rlnMicrographName",
+            "rlnAutopickFigureOfMerit",
+            "wrpTemplateMatchProjectionZ",
+            "wrpTemplateMatchAmplitude"
+        }
+        .Concat(decoys == 0 ? Array.Empty<string>() : new[]
+        {
+            "wrpTemplateMatchAnchorIndex", "wrpTemplateMatchTargetScore", "wrpTemplateMatchDecoyMeanScore"
+        }.Concat(Enumerable.Range(1, decoys).Select(i => $"wrpTemplateMatchDecoyScore{i}")).ToArray()).ToArray();
+
+    /// <summary>
+    /// One peak's row: <paramref name="position"/> in Å becomes a fraction of the volume, <paramref name="angles"/> are in
+    /// degrees. <paramref name="decoys"/> is null without a decoy comparison.
+    /// </summary>
+    public string[] MatchTableRow(float3 position, float3 angles, float score, float projectionZ, float amplitude,
+                                  (int AnchorIndex, float TargetScore, float DecoyMeanScore, float[] DecoyScores)? decoys)
+    {
+        float3 PositionF = position / VolumeDimensionsPhysical;
+
+        return new string[]
+        {
+            PositionF.X.ToString(CultureInfo.InvariantCulture),
+            PositionF.Y.ToString(CultureInfo.InvariantCulture),
+            PositionF.Z.ToString(CultureInfo.InvariantCulture),
+            angles.X.ToString(CultureInfo.InvariantCulture),
+            angles.Y.ToString(CultureInfo.InvariantCulture),
+            angles.Z.ToString(CultureInfo.InvariantCulture),
+            RootName + ".tomostar",
+            score.ToString(CultureInfo.InvariantCulture),
+            projectionZ.ToString(CultureInfo.InvariantCulture),
+            amplitude.ToString(CultureInfo.InvariantCulture)
+        }
+        .Concat(decoys is not { } d ? Array.Empty<string>() :
+            new[] { d.AnchorIndex.ToString(CultureInfo.InvariantCulture) }.Concat(
+                new[] { d.TargetScore, d.DecoyMeanScore }.Concat(d.DecoyScores)
+                    .Select(v => v.ToString("R", CultureInfo.InvariantCulture))).ToArray()).ToArray();
+    }
+
     private ParticlePeak[] MatchLargeVolumeCore(ProcessingOptionsTomoFullMatch options, Image template,
         Func<float, string, bool> progressCallback, MatchComparison comparison, bool isDecoy = false)
     {
@@ -60,9 +143,7 @@ public partial class TiltSeries
 
             int SizeParticle = (int)(options.TemplateDiameter / options.BinnedPixelSizeMean);
 
-            int3 DimsVolumeScaled = new int3((int)Math.Round(options.DimensionsPhysical.X / (float)options.BinnedPixelSizeMean / 2) * 2,
-                                             (int)Math.Round(options.DimensionsPhysical.Y / (float)options.BinnedPixelSizeMean / 2) * 2,
-                                             (int)Math.Round(options.DimensionsPhysical.Z / (float)options.BinnedPixelSizeMean / 2) * 2);
+            int3 DimsVolumeScaled = options.BinnedVolumeDimensions();
 
             VolumeDimensionsPhysical = options.DimensionsPhysical;
 
@@ -86,8 +167,8 @@ public partial class TiltSeries
 
             #region Compute top-K correlations and angles
 
-            string CorrVolumePath = IOPath.Combine(MatchingDir, NameWithRes + "_" + options.TemplateName + "_corr.mrc");
-            string AngleIDVolumePath = IOPath.Combine(MatchingDir, NameWithRes + "_" + options.TemplateName + "_angleid.mrc");
+            string CorrVolumePath = MatchCorrelationPath(options);
+            string AngleIDVolumePath = MatchAngleIDPath(options);
 
             {
                 progressCallback?.Invoke(0, "Loading...");
@@ -404,16 +485,9 @@ public partial class TiltSeries
                                      Score));
                 }
 
-                List<ParticlePeak> separated = new();
-                float distanceSquared = (float)(options.PeakDistance * options.PeakDistance);
-                foreach (ParticlePeak candidate in PeakList.OrderByDescending(p => p.Score))
-                {
-                    if (separated.Any(p => (p.PositionF-candidate.PositionF).LengthSq() < distanceSquared)) continue;
-                    separated.Add(candidate);
-                    if (separated.Count == options.NResults) break;
-                }
-                PeakList = separated;
-                Peaks = PeakList.OrderBy(p => p.Position.Z).ThenBy(p => p.Position.Y).ThenBy(p => p.Position.X).ToArray();
+                Peaks = SelectMatchPeaks(PeakList.Select(p => p.Position).ToArray(), PeakList.Select(p => p.Score).ToArray(),
+                                         options.BinnedPixelSizeMean, options.PeakDistance, options.NResults)
+                        .Select(i => PeakList[i]).ToArray();
             }
             if (comparison != null && !isDecoy)
                 comparison.Anchors = Peaks.ToArray();
@@ -558,64 +632,16 @@ public partial class TiltSeries
 
             #region Write peak positions and angles into table
 
-            Star TableOut = new Star(new string[]
-            {
-                "rlnCoordinateX",
-                "rlnCoordinateY",
-                "rlnCoordinateZ",
-                "rlnAngleRot",
-                "rlnAngleTilt",
-                "rlnAnglePsi",
-                "rlnMicrographName",
-                "rlnAutopickFigureOfMerit",
-                "wrpTemplateMatchProjectionZ",
-                "wrpTemplateMatchAmplitude"
-            }
-            .Concat(comparison == null ? Array.Empty<string>() : new[]
-            {
-                "wrpTemplateMatchAnchorIndex", "wrpTemplateMatchTargetScore", "wrpTemplateMatchDecoyMeanScore"
-            }.Concat(Enumerable.Range(1, options.DecoyTemplatePaths.Length)
-                .Select(i => $"wrpTemplateMatchDecoyScore{i}")).ToArray()).ToArray());
+            Star TableOut = new Star(MatchTableColumns(comparison == null ? 0 : options.DecoyTemplatePaths.Length));
 
-            {
-                for (int n = 0; n < Peaks.Length; n++)
-                {
-                    //float3 Position = RefinedPositions[n] / new float3(DimsVolumeCropped);
-                    //float Score = RefinedScores[n];
-                    //float3 Angle = RefinedAngles[n] * Helper.ToDeg;
-
-                    float3 Position = Peaks[n].PositionF;
-                    float Score = Peaks[n].Score;
-                    float3 Angle = Peaks[n].Angles;
-                    float3 PositionF = Position / VolumeDimensionsPhysical;
-
-                    TableOut.AddRow(new string[]
-                    {
-                        PositionF.X.ToString(CultureInfo.InvariantCulture),
-                        PositionF.Y.ToString(CultureInfo.InvariantCulture),
-                        PositionF.Z.ToString(CultureInfo.InvariantCulture),
-                        Angle.X.ToString(CultureInfo.InvariantCulture),
-                        Angle.Y.ToString(CultureInfo.InvariantCulture),
-                        Angle.Z.ToString(CultureInfo.InvariantCulture),
-                        RootName + ".tomostar",
-                        Score.ToString(CultureInfo.InvariantCulture),
-                        Peaks[n].ProjectionZ.ToString(CultureInfo.InvariantCulture),
-                        Peaks[n].FittedAmplitude.ToString(CultureInfo.InvariantCulture)
-                    }
-                    .Concat(comparison == null ? Array.Empty<string>() :
-                        new[] { Peaks[n].AnchorIndex.ToString(CultureInfo.InvariantCulture) }.Concat(
-                            new[] { Peaks[n].TargetScore, Peaks[n].DecoyMeanScore }.Concat(Peaks[n].DecoyScores)
-                                .Select(v => v.ToString("R", CultureInfo.InvariantCulture))).ToArray()).ToArray());
-                }
-            }
+            for (int n = 0; n < Peaks.Length; n++)
+                TableOut.AddRow(MatchTableRow(Peaks[n].PositionF, Peaks[n].Angles, Peaks[n].Score, Peaks[n].ProjectionZ, Peaks[n].FittedAmplitude,
+                                              comparison == null ? null : (Peaks[n].AnchorIndex, Peaks[n].TargetScore, Peaks[n].DecoyMeanScore, Peaks[n].DecoyScores)));
 
             CorrVolume?.Dispose();
             AngleIDVolume?.Dispose();
 
-            var TableName = string.IsNullOrWhiteSpace(options.OverrideSuffix) ?
-                                $"{NameWithRes}_{options.TemplateName}.star" :
-                                $"{NameWithRes}{options.OverrideSuffix ?? ""}.star";
-            TableOut.Save(IOPath.Combine(MatchingDir, TableName));
+            TableOut.Save(MatchTablePath(options));
 
             progressCallback?.Invoke(0, "Done.");
 

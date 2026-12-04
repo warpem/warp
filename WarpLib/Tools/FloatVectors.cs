@@ -469,6 +469,11 @@ namespace Warp.Tools
             return X + ", " + Y + ", " + Z;
         }
 
+        public string ToString(IFormatProvider provider)
+        {
+            return X.ToString(provider) + ", " + Y.ToString(provider) + ", " + Z.ToString(provider);
+        }
+
         public float[] ToArray()
         {
             return new float[] { X, Y, Z };
@@ -833,6 +838,11 @@ namespace Warp.Tools
         public override string ToString()
         {
             return X + ", " + Y;
+        }
+
+        public string ToString(IFormatProvider provider)
+        {
+            return X.ToString(provider) + ", " + Y.ToString(provider);
         }
 
         public float[] ToArray()

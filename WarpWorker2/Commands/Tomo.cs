@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using Warp;
 using Warp.Tools;
 using Warp.Workers;
@@ -153,6 +155,34 @@ static partial class WorkerProcess
         T.Denoise(Options, DenoiserModel);
 
         Console.WriteLine($"Denoised {Path}");
+    }
+
+    [Command(WorkerCommandNames.TomoSlabThumbnails)]
+    static void TomoSlabThumbnails(NamedSerializableObject Command)
+    {
+        int MaxSize = (int)Command.Content[2], SlabVoxels = (int)Command.Content[3];
+        foreach (var (Tomogram, Png) in SlabThumbnailTargets((string)Command.Content[0], (decimal)Command.Content[1]))
+        {
+            var (Gray, Width, Height) = TomogramSlab.RenderFile(Tomogram, SlabVoxels, MaxSize);
+            Directory.CreateDirectory(Path.GetDirectoryName(Png)!);
+            using Image Thumbnail = new Image(Gray, new int3(Width, Height, 1));
+            Thumbnail.WritePNG(Png);
+            Console.WriteLine($"Created slab thumbnail {Png}");
+        }
+    }
+
+    /// <summary>The series' tomogram at <paramref name="pixelSize"/> and, where it exists, its denoised counterpart, each with the PNG beside it. A missing tomogram throws.</summary>
+    static IEnumerable<(string Tomogram, string Png)> SlabThumbnailTargets(string seriesPath, decimal pixelSize)
+    {
+        var T = new TiltSeries(seriesPath);
+        string Raw = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionTomogramPath(T.RootName, pixelSize));
+        if (!File.Exists(Raw))
+            throw new FileNotFoundException($"Reconstruction not found at {Raw}", Raw);
+        var Targets = new List<(string, string)> { (Raw, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionThumbnailPath(T.RootName, pixelSize))) };
+        string Denoised = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedTomogramPath(T.RootName, pixelSize));
+        if (File.Exists(Denoised))
+            Targets.Add((Denoised, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedThumbnailPath(T.RootName, pixelSize))));
+        return Targets;
     }
 
     [Command(WorkerCommandNames.TomoPeakAlign)]
