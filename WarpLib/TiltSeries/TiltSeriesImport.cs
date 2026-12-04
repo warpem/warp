@@ -21,6 +21,12 @@ public class TiltMovieInfo
 
     public bool? UnselectManual;
 
+    /// <summary>
+    /// The tilt was acquired, so it counts towards the dose of later tilts, but has no usable results (its movie is
+    /// missing or failed); it is excluded and no average is read.
+    /// </summary>
+    public bool Unavailable;
+
     /// <summary>The movie's frame-series results, with the movie file named as in the MDOC next to the movie's XML.</summary>
     public static TiltMovieInfo FromMovie(Movie movie, string mdocMovieName) => new()
     {
@@ -60,7 +66,8 @@ public enum TiltExclusionReason
     Manual,
     MaxTilt,
     Mask,
-    Intensity
+    Intensity,
+    Unavailable
 }
 
 public class TiltExclusion
@@ -204,14 +211,15 @@ public static class TiltSeriesImport
 
     /// <summary>
     /// Selects the tilts to import, sorted by angle. Doses follow acquisition time over all entries: the i-th tilt
-    /// acquired gets i × TiltExposure. Tilts are then excluded in this order: manually deselected, above MaxTilt, above
-    /// MaxMask. If none remain, both lists of the result describe that and no tilt is read. Otherwise the zero tilt
+    /// acquired gets i × TiltExposure. Tilts are then excluded in this order: unavailable, manually deselected, above
+    /// MaxTilt, above MaxMask. If none remain, both lists of the result describe that and no tilt is read. Otherwise the zero tilt
     /// is the brightest of the (up to) 10 tilts with the smallest absolute MDOC angle; the offset (AutoZero or
     /// TiltOffset) is applied; and the series is walked outward from the zero tilt on each side, stopping at the first
     /// tilt whose intensity is below MinIntensity × cos(angle) × zero-tilt intensity × 0.999.
     /// </summary>
     /// <param name="entries">MDOC entries, as <see cref="ParseMdoc"/> returns them; they are not modified.</param>
-    /// <param name="resolveMovie">Gives the frame-series results for an MDOC movie name, or null if there are none.</param>
+    /// <param name="resolveMovie">Gives the frame-series results for an MDOC movie name, or null if there are none (which
+    /// fails the series); <see cref="TiltMovieInfo.Unavailable"/> results keep the tilt's dose and exclude it.</param>
     public static (List<TiltImportRow> Rows, List<TiltExclusion> Exclusions) Select(IReadOnlyList<MdocEntry> entries,
                                                                                    Func<string, TiltMovieInfo> resolveMovie,
                                                                                    TiltSeriesImportSettings settings)
@@ -225,7 +233,7 @@ public static class TiltSeriesImport
             TiltMovieInfo M = resolveMovie(original.Name);
             if (M == null)
                 throw new Exception($"At least one of the referenced frame series could not be found: {original.Name}");
-            if (!File.Exists(M.AveragePath))
+            if (!M.Unavailable && !File.Exists(M.AveragePath))
                 throw new Exception($"At least one of the referenced frame series does not have an aligned average result: {original.Name}");
 
             MdocEntry Entry = new MdocEntry
@@ -262,6 +270,7 @@ public static class TiltSeriesImport
             SortedAngle.RemoveAll(criterion);
         }
 
+        Exclude(v => Movies[v].Unavailable, TiltExclusionReason.Unavailable);
         Exclude(v => Movies[v].UnselectManual != null && (bool)Movies[v].UnselectManual, TiltExclusionReason.Manual);
         Exclude(v => Math.Abs(v.TiltAngle) > settings.MaxTilt + 0.05, TiltExclusionReason.MaxTilt);
         Exclude(v => v.MaskedFraction > settings.MaxMask, TiltExclusionReason.Mask);
