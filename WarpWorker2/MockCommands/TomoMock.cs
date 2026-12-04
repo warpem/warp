@@ -477,7 +477,10 @@ static partial class WorkerProcess
         int3 dims = options.BinnedVolumeDimensions();
         float pixelSize = (float)options.BinnedPixelSizeMean;
         uint seed = MockSeed(path), scoring = seed ^ 0x85EBCA6Bu;
-        float Score(int3 cell) => .3f + .25f * (1 + MockNoise(scoring, cell.X, cell.Y, cell.Z * 4));
+        // A "strongmatch" series scores 20 times higher; in an "unscored" one, every fourth peak in the table has no score.
+        float scale = MockVariant(path, "strongmatch") ? 20 : 1;
+        bool unscored = MockVariant(path, "unscored");
+        float Score(int3 cell) => scale * (.3f + .25f * (1 + MockNoise(scoring, cell.X, cell.Y, cell.Z * 4)));
         float3 Angles(int3 cell) => new(180 * MockNoise(scoring, cell.X, cell.Y, cell.Z * 4 + 1),
                                         90 + 90 * MockNoise(scoring, cell.X, cell.Y, cell.Z * 4 + 2),
                                         180 * MockNoise(scoring, cell.X, cell.Y, cell.Z * 4 + 3));
@@ -509,7 +512,7 @@ static partial class WorkerProcess
         for (int k = 0; k < kept.Length; k++)
         {
             int3 cell = cells[kept[k]];
-            float score = Score(cell);
+            float score = unscored && k % 4 == 1 ? float.NegativeInfinity : Score(cell);
             float[] decoyScores = Enumerable.Range(0, decoys).Select(d => score * (.4f + .1f * MockNoise(scoring, cell.X, cell.Y, cell.Z * 4 + 2000 + d))).ToArray();
             table.AddRow(series.MatchTableRow(new float3(voxels[kept[k]]) * pixelSize, Angles(cell), score, 20 * score,
                                               1 + .1f * MockNoise(scoring, cell.X, cell.Y, cell.Z * 4 + 3000),
