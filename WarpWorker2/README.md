@@ -25,7 +25,7 @@ WarpWorker2/
     Service.cs             — LoadGainRef, SetHeaderlessParams, GcCollect,
                              WaitAsyncTasks (shared service commands)
     Tomo.cs                — tilt-series handlers, including LoadTomoDenoiser,
-                             TrainTomoDenoiser, EstimateDefocusHand and TomoSlabThumbnails
+                             TrainTomoDenoiser, EstimateDefocusHand and TomoSlabThumbnail
     TomoExternal.cs        — handlers that run external tools: AreTomo, AreTomo3,
                              Etomo, MissAlignment (TomoMissAlignment)
     Reconstruction.cs, MPA.cs — averaged reconstruction and multi-particle refinement
@@ -186,6 +186,11 @@ dotnet Warp/bin/WarpWorker2.dll --device 0 --queue-dir /shared/session/tasks \
   `--mock-fail-path failme` restricts failures to a path containing that exact
   substring. Either selector can be used alone, or both must match when combined.
   Restart without those options to test retry/recovery.
+- `--mock-skip-command` and `--mock-skip-path` select commands the same way; a
+  selected command succeeds without doing anything, as a worker that writes no
+  output.
+- `--mock-hold-file PATH` makes commands that pause wait while that file exists.
+  Training pauses at each progress report, after writing it.
 - Readable MRC inputs supply XY/frame geometry; `LoadStack` applies its requested
   scaling. Missing or non-MRC fake inputs use 512×512×16. Average/half images carry
   the requested target sampling. Prepared/denoised images use `max(5 Å, target)`
@@ -245,9 +250,12 @@ fail when a tilt average is missing.
 - `TomoReconstruct` writes the tomogram, the deconvolved one with `DoDeconv`, the
   odd/even halves with `PrepareDenoising`, and the mid-Z PNG. It skips the 3D CTF
   volume the real reconstruction writes, which nothing reads.
-- `TomoSlabThumbnails` uses the real slab rendering (`TomogramSlab`).
+- `TomoSlabThumbnail` draws the named tomogram's slab with the real rendering
+  (`TomogramSlab`).
 - `TomoDenoise` needs a model loaded by `LoadTomoDenoiser` and writes a 3 × 3
-  in-plane average of the tomogram as the denoised one.
+  in-plane average of the tomogram as the denoised one, to the command's output path
+  or the denoised folder's usual file. Its second header label is `denoiser ` and
+  the loaded model's file name.
 - `TomoMatch` reads the templates' headers and writes the correlation and angle-ID
   volumes (unless their `DontSave…` options are set) and the peak STAR, with decoy
   columns when decoys are given. Peaks are the blob centres inside the volume,

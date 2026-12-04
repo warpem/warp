@@ -151,38 +151,32 @@ static partial class WorkerProcess
         string Path = (string)Command.Content[0];
         ProcessingOptionsTomoDenoise Options = (ProcessingOptionsTomoDenoise)Command.Content[1];
 
+        string Output = Command.Content.Length > 2 ? (string)Command.Content[2] : "";
+
         TiltSeries T = new TiltSeries(Path);
-        T.Denoise(Options, DenoiserModel);
+        T.Denoise(Options, DenoiserModel, Output);
 
         Console.WriteLine($"Denoised {Path}");
     }
 
-    [Command(WorkerCommandNames.TomoSlabThumbnails)]
-    static void TomoSlabThumbnails(NamedSerializableObject Command)
+    [Command(WorkerCommandNames.TomoSlabThumbnail)]
+    static void TomoSlabThumbnail(NamedSerializableObject Command)
     {
-        int MaxSize = (int)Command.Content[2], SlabVoxels = (int)Command.Content[3];
-        foreach (var (Tomogram, Png) in SlabThumbnailTargets((string)Command.Content[0], (decimal)Command.Content[1]))
-        {
-            var (Gray, Width, Height) = TomogramSlab.RenderFile(Tomogram, SlabVoxels, MaxSize);
-            Directory.CreateDirectory(Path.GetDirectoryName(Png)!);
-            using Image Thumbnail = new Image(Gray, new int3(Width, Height, 1));
-            Thumbnail.WritePNG(Png);
-            Console.WriteLine($"Created slab thumbnail {Png}");
-        }
+        string Tomogram = SlabTomogram(Command), Png = (string)Command.Content[1];
+        var (Gray, Width, Height) = TomogramSlab.RenderFile(Tomogram, (int)Command.Content[3], (int)Command.Content[2]);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(Png))!);
+        using Image Thumbnail = new Image(Gray, new int3(Width, Height, 1));
+        Thumbnail.WritePNG(Png);
+        Console.WriteLine($"Created slab thumbnail {Png}");
     }
 
-    /// <summary>The series' tomogram at <paramref name="pixelSize"/> and, where it exists, its denoised counterpart, each with its slab thumbnail's path. A missing tomogram throws.</summary>
-    static IEnumerable<(string Tomogram, string Png)> SlabThumbnailTargets(string seriesPath, decimal pixelSize)
+    /// <summary>The tomogram a TomoSlabThumbnail command draws; a missing one throws.</summary>
+    static string SlabTomogram(NamedSerializableObject command)
     {
-        var T = new TiltSeries(seriesPath);
-        string Raw = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionTomogramPath(T.RootName, pixelSize));
-        if (!File.Exists(Raw))
-            throw new FileNotFoundException($"Reconstruction not found at {Raw}", Raw);
-        var Targets = new List<(string, string)> { (Raw, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionSlabThumbnailPath(T.RootName, pixelSize))) };
-        string Denoised = Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedTomogramPath(T.RootName, pixelSize));
-        if (File.Exists(Denoised))
-            Targets.Add((Denoised, Path.Combine(T.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedSlabThumbnailPath(T.RootName, pixelSize))));
-        return Targets;
+        string tomogram = (string)command.Content[0];
+        if (!File.Exists(tomogram))
+            throw new FileNotFoundException($"Tomogram not found at {tomogram}", tomogram);
+        return tomogram;
     }
 
     [Command(WorkerCommandNames.TomoPeakAlign)]

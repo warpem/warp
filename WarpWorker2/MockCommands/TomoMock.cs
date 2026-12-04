@@ -264,16 +264,13 @@ static partial class WorkerProcess
         Console.WriteLine($"[MOCK] Synthetic {dims} tomogram at {pixelSize} Å/px for {path}");
     }
 
-    [MockCommand(WorkerCommandNames.TomoSlabThumbnails)]
-    static void MockTomoSlabThumbnails(NamedSerializableObject command)
+    [MockCommand(WorkerCommandNames.TomoSlabThumbnail)]
+    static void MockTomoSlabThumbnail(NamedSerializableObject command)
     {
-        int maxSize = (int)command.Content[2], slabVoxels = (int)command.Content[3];
-        foreach (var (tomogram, png) in SlabThumbnailTargets((string)command.Content[0], (decimal)command.Content[1]))
-        {
-            var (gray, width, height) = TomogramSlab.RenderFile(tomogram, slabVoxels, maxSize);
-            MockWritePng(png, width, height, (x, y) => (byte)gray[(height - 1 - y) * width + x]);
-            Console.WriteLine($"[MOCK] Slab thumbnail {png}");
-        }
+        string png = (string)command.Content[1];
+        var (gray, width, height) = TomogramSlab.RenderFile(SlabTomogram(command), (int)command.Content[3], (int)command.Content[2]);
+        MockWritePng(png, width, height, (x, y) => (byte)gray[(height - 1 - y) * width + x]);
+        Console.WriteLine($"[MOCK] Slab thumbnail {png}");
     }
 
     [MockCommand(WorkerCommandNames.TomoAutoLevel)]
@@ -293,6 +290,9 @@ static partial class WorkerProcess
         MockTomoDenoiser = path;
         Console.WriteLine($"[MOCK] Tomogram denoiser marker loaded from {path}");
     }
+
+    /// <summary>The second label of a mock denoised tomogram's header: the file name of the denoiser that made it.</summary>
+    internal const string MockDenoiserLabel = "denoiser ";
 
     // A 3 × 3 in-plane average stands in for the network.
     [MockCommand(WorkerCommandNames.TomoDenoise)]
@@ -322,8 +322,9 @@ static partial class WorkerProcess
                 }
             return sum / count;
         }
-        MockWriteMrc(Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedTomogramPath(series.RootName, options.PixelSize)),
-                     dims, (float)options.PixelSize, Smoothed);
+        string output = command.Content.Length > 2 && (string)command.Content[2] is { Length: > 0 } named ? named
+            : Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToReconstructionDenoisedTomogramPath(series.RootName, options.PixelSize));
+        MockWriteMrc(output, dims, (float)options.PixelSize, Smoothed, MockDenoiserLabel + Path.GetFileName(MockTomoDenoiser));
         Console.WriteLine($"[MOCK] Smoothed tomogram as denoised for {path}");
     }
 

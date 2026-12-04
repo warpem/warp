@@ -35,6 +35,15 @@ namespace WarpWorker2
         [Option("mock-fail-path", HelpText = "Mock-only failure injection: path substring; can be combined with --mock-fail-command")]
         public string MockFailPath { get; set; }
 
+        [Option("mock-skip-command", HelpText = "Mock-only: this command succeeds without doing anything, as a worker that leaves no output")]
+        public string MockSkipCommand { get; set; }
+
+        [Option("mock-skip-path", HelpText = "Mock-only: skips only commands naming a path with this substring; can be combined with --mock-skip-command")]
+        public string MockSkipPath { get; set; }
+
+        [Option("mock-hold-file", HelpText = "Mock-only: commands that pause (training at each progress report) wait while this file exists")]
+        public string MockHoldFile { get; set; }
+
         [Option("debug", HelpText = "Debug output; do not exit on heartbeat stall")]
         public bool Debug { get; set; }
 

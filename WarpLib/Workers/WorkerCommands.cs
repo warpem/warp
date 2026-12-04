@@ -188,9 +188,13 @@ namespace Warp.Workers
             string[] seriesPaths, float3 volumeDimensionsPhysical, string outputPath) =>
             new(WorkerCommandNames.EstimateDefocusHand, seriesPaths, volumeDimensionsPhysical, outputPath);
 
+        /// <summary>
+        /// Denoises the series' tomogram at the options' pixel size with the loaded denoiser (<see cref="LoadTomoDenoiser"/>),
+        /// into <paramref name="outputPath"/>, or <see cref="TiltSeries.ToReconstructionDenoisedTomogramPath"/> without one.
+        /// </summary>
         public static NamedSerializableObject TomoDenoise(
-            string path, ProcessingOptionsTomoDenoise options) =>
-            new(WorkerCommandNames.TomoDenoise, path, options);
+            string path, ProcessingOptionsTomoDenoise options, string outputPath = null) =>
+            new(WorkerCommandNames.TomoDenoise, path, options, outputPath ?? "");
 
         /// <summary>
         /// Refines one series' alignment with MissAlignment's <c>infer</c> (<see cref="MissAlignment"/>): <paramref name="executable"/>
@@ -202,14 +206,13 @@ namespace Warp.Workers
             new(WorkerCommandNames.TomoMissAlignment, path, executable, configPath, stackPixelSize, volumeDimensionsPhysical, resultPath);
 
         /// <summary>
-        /// Writes PNGs of a central slab <paramref name="slabVoxels"/> thick (<see cref="Warp.Tools.TomogramSlab"/>), at most
-        /// <paramref name="maxSize"/> pixels on a side, of the series' tomogram at <paramref name="pixelSize"/> and of its denoised
-        /// counterpart where that exists, beside each tomogram (<see cref="TiltSeries.ToReconstructionSlabThumbnailPath"/>,
-        /// <see cref="TiltSeries.ToReconstructionDenoisedSlabThumbnailPath"/>); the reconstruction's own preview stays.
+        /// Writes a PNG to <paramref name="pngPath"/> of the central slab, <paramref name="slabVoxels"/> thick
+        /// (<see cref="Warp.Tools.TomogramSlab"/>), of the tomogram at <paramref name="tomogramPath"/>, at most
+        /// <paramref name="maxSize"/> pixels on a side. A missing tomogram throws.
         /// </summary>
-        public static NamedSerializableObject TomoSlabThumbnails(
-            string path, decimal pixelSize, int maxSize, int slabVoxels) =>
-            new(WorkerCommandNames.TomoSlabThumbnails, path, pixelSize, maxSize, slabVoxels);
+        public static NamedSerializableObject TomoSlabThumbnail(
+            string tomogramPath, string pngPath, int maxSize, int slabVoxels) =>
+            new(WorkerCommandNames.TomoSlabThumbnail, tomogramPath, pngPath, maxSize, slabVoxels);
 
         public static NamedSerializableObject TomoPeakAlign(
             string path, ProcessingOptionsTomoPeakAlign options,
@@ -321,7 +324,7 @@ namespace Warp.Workers
         public const string LoadTomoDenoiser = "LoadTomoDenoiser";
         public const string TomoDenoise = "TomoDenoise";
         public const string TomoMissAlignment = "TomoMissAlignment";
-        public const string TomoSlabThumbnails = "TomoSlabThumbnails";
+        public const string TomoSlabThumbnail = "TomoSlabThumbnail";
         public const string TrainTomoDenoiser = "TrainTomoDenoiser";
         public const string EstimateDefocusHand = "EstimateDefocusHand";
         public const string TomoPeakAlign = "TomoPeakAlign";

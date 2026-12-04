@@ -164,7 +164,7 @@ public sealed partial class WarpMockWorkerTests
         var slab = TomogramSlab.RenderFile(tomogram, 5, 64);
         string slabThumbnail = TomoOutput(path, TiltSeries.ToReconstructionSlabThumbnailPath("tsA", TomoPixel));
         string denoisedThumbnail = TomoOutput(path, TiltSeries.ToReconstructionDenoisedSlabThumbnailPath("tsA", TomoPixel));
-        RunTask("slab-raw", [WorkerCommands.TomoSlabThumbnails(path, TomoPixel, 64, 5)]);
+        RunTask("slab-raw", [WorkerCommands.TomoSlabThumbnail(tomogram, slabThumbnail, 64, 5)]);
         ValidatePng(slabThumbnail, slab.Width, slab.Height);
         // The reconstruction's own preview is left as it was.
         ValidatePng(rawThumbnail, 200, 150);
@@ -174,17 +174,40 @@ public sealed partial class WarpMockWorkerTests
         var denoise = new ProcessingOptionsTomoDenoise { PixelSize = TomoPixel };
         Assert.Contains("No denoiser model loaded", TomoFailure("denoise-without-model", [WorkerCommands.TomoDenoise(path, denoise)]));
         string model = Path.Combine(root, "models", "tomo.pt");
-        RunTask("train", [WorkerCommands.TrainTomoDenoiser([path], TomoPixel, model, "", 10, TomoDenoiserArchitecture.Mini)]);
-        var layout = new QueueLayout(Path.Combine(root, "tasks")); var queue = new TaskQueue(layout);
-        var denoising = new TaskItem { TaskId = "denoise", Init = [WorkerCommands.LoadTomoDenoiser(model, new int3(64), 1, TomoDenoiserArchitecture.Mini)], Main = [WorkerCommands.TomoDenoise(path, denoise)] };
+        var layout = new QueueLayout(Path.Combine(root, "tasks")); layout.EnsureDirectories(); var queue = new TaskQueue(layout);
+        // A hold file keeps training at its first progress report, before it writes the model.
+        string hold = Path.Combine(root, "hold");
+        File.WriteAllText(hold, "");
+        var training = new TaskItem { TaskId = "train", Main = [WorkerCommands.TrainTomoDenoiser([path], TomoPixel, model, "", 30, TomoDenoiserArchitecture.Mini)] };
+        training.ComputeInitFingerprint(); queue.Enqueue(training);
+        var trainer = StartWorker(layout.Root, "--mock-hold-file", hold);
+        string progress = TrainingProgress.PathFor(model);
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (TrainingProgress.TryRead(progress) == null && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(20);
+        System.Threading.Thread.Sleep(300);
+        Assert.Equal(10, TrainingProgress.TryRead(progress)?.Step);
+        Assert.False(File.Exists(model));
+        File.Delete(hold);
+        FinishWorker(trainer);
+        Assert.True(File.Exists(Path.Combine(layout.Done, "train.json")));
+
+        string named = Path.Combine(root, "denoised", "tsA_v2.mrc");
+        var denoising = new TaskItem { TaskId = "denoise", Init = [WorkerCommands.LoadTomoDenoiser(model, new int3(64), 1, TomoDenoiserArchitecture.Mini)],
+                                       Main = [WorkerCommands.TomoDenoise(path, denoise), WorkerCommands.TomoDenoise(path, denoise, named)] };
         denoising.ComputeInitFingerprint(); queue.Enqueue(denoising); RunWorker(layout.Root);
         Assert.True(File.Exists(Path.Combine(layout.Done, "denoise.json")));
         string denoised = TomoOutput(path, TiltSeries.ToReconstructionDenoisedTomogramPath("tsA", TomoPixel));
-        var denoisedHeader = MapHeader.ReadFromFile(denoised);
-        Assert.Equal(new int3(200, 150, 70), denoisedHeader.Dimensions);
-        Assert.Equal((float)TomoPixel, denoisedHeader.PixelSize.X);
+        foreach (string volume in new[] { denoised, named })
+        {
+            var denoisedHeader = (HeaderMRC)MapHeader.ReadFromFile(volume);
+            Assert.Equal(new int3(200, 150, 70), denoisedHeader.Dimensions);
+            Assert.Equal((float)TomoPixel, denoisedHeader.PixelSize.X);
+            // The mock labels its output with the denoiser it loaded.
+            Assert.Equal("denoiser tomo.pt", new string(denoisedHeader.Labels[1]).TrimEnd('\0'));
+        }
         Assert.NotEqual(IOHelper.ReadMapFloat(tomogram, [35])[0], IOHelper.ReadMapFloat(denoised, [35])[0]);
-        RunTask("slab-both", [WorkerCommands.TomoSlabThumbnails(path, TomoPixel, 64, 5)]);
+        Assert.Equal(IOHelper.ReadMapFloat(denoised, [35])[0], IOHelper.ReadMapFloat(named, [35])[0]);
+        RunTask("slab-both", [WorkerCommands.TomoSlabThumbnail(denoised, denoisedThumbnail, 64, 5)]);
         ValidatePng(denoisedThumbnail, slab.Width, slab.Height);
 
         // Template matching against one decoy
@@ -268,10 +291,30 @@ public sealed partial class WarpMockWorkerTests
         Directory.CreateDirectory(root);
         string path = TomoSeries("tsF");
         Assert.Contains("Tilt stack not found", TomoFailure("align-without-stack", [WorkerCommands.TomoAretomo(path, TomoOptions<ProcessingOptionsTomoAretomo>())]));
-        Assert.Contains("Reconstruction not found", TomoFailure("slab-without-tomogram", [WorkerCommands.TomoSlabThumbnails(path, TomoPixel, 64, 5)]));
+        string tomogram = TomoOutput(path, TiltSeries.ToReconstructionTomogramPath("tsF", TomoPixel));
+        Assert.Contains("Tomogram not found", TomoFailure("slab-without-tomogram", [WorkerCommands.TomoSlabThumbnail(tomogram, Path.Combine(root, "slab.png"), 64, 5)]));
 
         File.Delete(new Movie(Path.Combine(root, "frames", "tsF_3.mrc")).AveragePath);
         Assert.Contains("Tilt average not found", TomoFailure("stack-without-average", [WorkerCommands.TomoStack(path, TomoOptions<ProcessingOptionsTomoStack>())]));
+    }
+
+    [Fact]
+    public void ASkippedCommandSucceedsWithoutOutput()
+    {
+        Directory.CreateDirectory(root);
+        string path = TomoSeries("tsS");
+        string tomogram = TomoOutput(path, TiltSeries.ToReconstructionTomogramPath("tsS", TomoPixel));
+        var layout = new QueueLayout(Path.Combine(root, "tasks")); layout.EnsureDirectories(); var queue = new TaskQueue(layout);
+        foreach (string id in new[] { "skipped", "run" })
+        {
+            var task = new TaskItem { TaskId = id, Main = [WorkerCommands.TomoSlabThumbnail(tomogram, Path.Combine(root, id, "slab.png"), 64, 5)] };
+            task.ComputeInitFingerprint(); queue.Enqueue(task);
+        }
+        RunWorker(layout.Root, "--mock-skip-command", WorkerCommandNames.TomoSlabThumbnail, "--mock-skip-path", "skipped");
+        Assert.True(File.Exists(Path.Combine(layout.Done, "skipped.json")));
+        Assert.False(File.Exists(Path.Combine(root, "skipped", "slab.png")));
+        // The path selects which commands are skipped; the other still fails on its missing tomogram.
+        Assert.Contains("Tomogram not found", File.ReadAllText(Path.Combine(layout.Failed, "run.json")));
     }
 
     [Fact]

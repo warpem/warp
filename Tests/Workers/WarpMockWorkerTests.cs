@@ -198,14 +198,22 @@ public sealed partial class WarpMockWorkerTests : IDisposable
         string error=Path.Combine(layout.Failed,id+".json");
         Assert.True(File.Exists(Path.Combine(layout.Done,id+".json")),File.Exists(error)?File.ReadAllText(error):"Worker did not complete task");
     }
-    private void RunWorker(string queueDirectory=null,params string[] extra)
+    private void RunWorker(string queueDirectory=null,params string[] extra)=>FinishWorker(StartWorker(queueDirectory,extra));
+    private (Process process,System.Threading.Tasks.Task<string> stdout,System.Threading.Tasks.Task<string> stderr) StartWorker(string queueDirectory=null,params string[] extra)
     {
         var info=new ProcessStartInfo{FileName=Path.Combine(AppContext.BaseDirectory,"WarpWorker2"),UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string arg in new[]{"--device","0","--queue-dir",queueDirectory??root,"--mock","--mock-delay-ms","0","--debug"}.Concat(extra))info.ArgumentList.Add(arg);
-        using var process=Process.Start(info)!;
-        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
-        try{Assert.True(process.WaitForExit(30000),"Mock worker timed out");Assert.True(process.ExitCode==0,$"exit {process.ExitCode}\n{stdout.Result}\n{stderr.Result}");}
-        finally{if(!process.HasExited){process.Kill(true);process.WaitForExit();}}
+        var process=Process.Start(info)!;
+        return(process,process.StandardOutput.ReadToEndAsync(),process.StandardError.ReadToEndAsync());
+    }
+    private static void FinishWorker((Process process,System.Threading.Tasks.Task<string> stdout,System.Threading.Tasks.Task<string> stderr) worker)
+    {
+        var(process,stdout,stderr)=worker;
+        using(process)
+        {
+            try{Assert.True(process.WaitForExit(30000),"Mock worker timed out");Assert.True(process.ExitCode==0,$"exit {process.ExitCode}\n{stdout.Result}\n{stderr.Result}");}
+            finally{if(!process.HasExited){process.Kill(true);process.WaitForExit();}}
+        }
     }
     private static void ValidatePng(string path,int width,int height)
     {

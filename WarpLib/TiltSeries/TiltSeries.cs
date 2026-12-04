@@ -55,7 +55,7 @@ namespace Warp
         public string ReconstructionDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionDirName);
         public static string ToReconstructionTomogramPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + ".mrc");
         public static string ToReconstructionThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + ".png");
-        /// <summary>The slab thumbnail TomoSlabThumbnails renders, apart from the reconstruction's own preview.</summary>
+        /// <summary>Where a slab thumbnail (TomoSlabThumbnail) of the reconstruction goes, apart from the reconstruction's own preview.</summary>
         public static string ToReconstructionSlabThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDirName, ToTomogramWithPixelSize(name, pixelSize) + "_slab.png");
 
         public static readonly string ReconstructionDeconvDirName = IOPath.Combine(ReconstructionDirName, "deconv");

@@ -23,6 +23,7 @@ namespace WarpWorker2
         static int MockDelayMs = -1;
         static string MockFailCommand = "";
         static string MockFailPath = "";
+        static string MockSkipCommand = "", MockSkipPath = "", MockHoldFile = "";
         static bool DebugMode = false;
         static bool IsSilent = false;
 
@@ -209,11 +210,8 @@ namespace WarpWorker2
 
             if (MockMode)
             {
-                bool injectFailure = (!string.IsNullOrEmpty(MockFailCommand) || !string.IsNullOrEmpty(MockFailPath)) &&
-                    (string.IsNullOrEmpty(MockFailCommand) || command.Name == MockFailCommand) &&
-                    (string.IsNullOrEmpty(MockFailPath) || command.Content.OfType<string>().Any(path => path.Contains(MockFailPath, StringComparison.Ordinal)) ||
-                     command.Content.OfType<string[]>().SelectMany(paths => paths).Any(path => path.Contains(MockFailPath, StringComparison.Ordinal)));
-                if (injectFailure) throw new InvalidOperationException($"[MOCK] Injected failure for {command.Name}");
+                if (MockSelects(command, MockFailCommand, MockFailPath)) throw new InvalidOperationException($"[MOCK] Injected failure for {command.Name}");
+                if (MockSelects(command, MockSkipCommand, MockSkipPath)) { Console.WriteLine($"[MOCK] Skipped {command.Name}"); return; }
                 if (MockCommandMethods.TryGetValue(command.Name, out var mockMethod))
                     mockMethod.Invoke(null, new object[] { command });
                 else
@@ -226,6 +224,16 @@ namespace WarpWorker2
             else
                 throw new ArgumentException($"Unknown command: '{command.Name}'");
         }
+
+        /// <summary>
+        /// Whether an injection selects the command: by its exact name, by a path substring in its content, or by both when
+        /// both are set; nothing when neither is.
+        /// </summary>
+        static bool MockSelects(NamedSerializableObject command, string name, string path) =>
+            (!string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(path)) &&
+            (string.IsNullOrEmpty(name) || command.Name == name) &&
+            (string.IsNullOrEmpty(path) || command.Content.OfType<string>().Any(p => p.Contains(path, StringComparison.Ordinal)) ||
+             command.Content.OfType<string[]>().SelectMany(paths => paths).Any(p => p.Contains(path, StringComparison.Ordinal)));
 
         /// <summary>
         /// Runs a command and logs its wall time, so per-item logs show where a task spends its time, and how much of
@@ -270,6 +278,9 @@ namespace WarpWorker2
             MockDelayMs = opts.MockDelayMs;
             MockFailCommand = opts.MockFailCommand ?? "";
             MockFailPath = opts.MockFailPath ?? "";
+            MockSkipCommand = opts.MockSkipCommand ?? "";
+            MockSkipPath = opts.MockSkipPath ?? "";
+            MockHoldFile = opts.MockHoldFile ?? "";
             DebugMode = opts.Debug;
             IsSilent = opts.Silent;
 

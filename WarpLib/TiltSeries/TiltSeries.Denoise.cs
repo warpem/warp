@@ -7,9 +7,13 @@ namespace Warp;
 
 public partial class TiltSeries
 {
-    public void Denoise(ProcessingOptionsTomoDenoise options, NoiseNet3DTorch model)
+    /// <summary>Denoises the tomogram at the options' pixel size into <paramref name="outputPath"/>, or the denoised folder's usual file without one.</summary>
+    public void Denoise(ProcessingOptionsTomoDenoise options, NoiseNet3DTorch model, string outputPath = null)
     {
-        Directory.CreateDirectory(ReconstructionDenoisedDir);
+        string denoisedPath = string.IsNullOrEmpty(outputPath)
+            ? IOPath.Combine(ProcessingDirectoryName, ToReconstructionDenoisedTomogramPath(RootName, options.PixelSize))
+            : outputPath;
+        Directory.CreateDirectory(IOPath.GetDirectoryName(IOPath.GetFullPath(denoisedPath))!);
 
         // Load reconstruction
         string reconstructionPath = IOPath.Combine(ProcessingDirectoryName, 
@@ -34,9 +38,6 @@ public partial class TiltSeries
         volume.PixelSize = (float)options.PixelSize;
 
         // Save denoised volume
-        string denoisedPath = IOPath.Combine(ProcessingDirectoryName, 
-                                             ToReconstructionDenoisedTomogramPath(RootName, 
-                                                                                  options.PixelSize));
         volume.WriteMRC(denoisedPath, (float)options.PixelSize, true);
 
         volume.Dispose();

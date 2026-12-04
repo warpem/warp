@@ -17,7 +17,11 @@ static partial class WorkerProcess
 {
     static int3 MockStackDims = new(512, 512, 16);
     const string MockProvenance = "SYNTHETIC WarpWorker2 --mock; not scientific data";
-    static void MockPause(int historicalDelay = 0) => Thread.Sleep(MockDelayMs < 0 ? historicalDelay : MockDelayMs);
+    static void MockPause(int historicalDelay = 0)
+    {
+        Thread.Sleep(MockDelayMs < 0 ? historicalDelay : MockDelayMs);
+        while (MockHoldFile.Length > 0 && File.Exists(MockHoldFile)) Thread.Sleep(20);
+    }
     static uint MockSeed(string path) => BitConverter.ToUInt32(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileNameWithoutExtension(path))), 0);
     static bool MockVariant(string path, string value) => path.Contains(value, StringComparison.OrdinalIgnoreCase);
     static float MockSampling(decimal value) => value > 0 ? (float)value : 1;
@@ -46,13 +50,15 @@ static partial class WorkerProcess
     }
 
     // Stream one host plane at a time. No Image allocation, CUDA, FFT, Torch or native codecs.
-    static void MockWriteMrc(string path, int3 dims, float sampling, Func<int, int, int, float> pixel)
+    /// <param name="label">A second header label, after the provenance; at most 80 ASCII characters are kept.</param>
+    static void MockWriteMrc(string path, int3 dims, float sampling, Func<int, int, int, float> pixel, string label = null)
     {
         if (dims.X < 1 || dims.Y < 1 || dims.Z < 1 || !float.IsFinite(sampling) || sampling <= 0)
             throw new ArgumentException("Invalid synthetic image dimensions or sampling.");
         MockDirectory(path);
-        var header = new HeaderMRC { Dimensions = dims, PixelSize = new float3(sampling), NumLabels = 1 };
+        var header = new HeaderMRC { Dimensions = dims, PixelSize = new float3(sampling), NumLabels = label == null ? 1 : 2 };
         MockProvenance.CopyTo(0, header.Labels[0], 0, MockProvenance.Length);
+        if (label != null) label.CopyTo(0, header.Labels[1], 0, Math.Min(label.Length, header.Labels[1].Length));
         using var writer = new BinaryWriter(File.Create(path));
         header.Write(writer);
         var plane = new float[checked(dims.X * dims.Y)];
