@@ -441,6 +441,21 @@ public partial class Movie
             });
             WriteAverageAsync.Start();
         }
+        else if (CanDenoise)
+        {
+            // The odd and even halves alone, leaving the average as it is
+            AverageOdd = AverageOddFT.AsIFFT(false, 0, true).AndDisposeParent();
+            AverageEven = AverageEvenFT.AsIFFT(false, 0, true).AndDisposeParent();
+
+            WriteAverageAsync = new Task(() =>
+            {
+                AverageOdd.WriteMRC16b(AverageOddPath, (float)options.BinnedPixelSizeMean, true);
+                AverageOdd.Dispose();
+                AverageEven.WriteMRC16b(AverageEvenPath, (float)options.BinnedPixelSizeMean, true);
+                AverageEven.Dispose();
+            });
+            WriteAverageAsync.Start();
+        }
 
         Image Deconvolved = null;
         if (options.DoDeconv)

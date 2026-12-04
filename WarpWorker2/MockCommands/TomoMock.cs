@@ -372,6 +372,7 @@ static partial class WorkerProcess
         string[] seriesPaths = (string[])command.Content[0];
         float3 volume = (float3)command.Content[1];
         string outputPath = (string)command.Content[2];
+        MockPause();
 
         var estimate = DefocusHandEstimate.FromSeriesFiles(seriesPaths, (series, movies) =>
         {
@@ -462,6 +463,7 @@ static partial class WorkerProcess
     [MockCommand(WorkerCommandNames.TomoMatch)]
     static void MockTomoMatch(NamedSerializableObject command)
     {
+        MockPause();
         string path = (string)command.Content[0];
         var options = (ProcessingOptionsTomoFullMatch)command.Content[1];
         string templatePath = (string)command.Content[2];
@@ -540,6 +542,7 @@ static partial class WorkerProcess
     [MockCommand(WorkerCommandNames.TomoExportParticleSubtomos)]
     static void MockTomoExportParticleSubtomos(NamedSerializableObject command)
     {
+        MockPause();
         string path = (string)command.Content[0];
         var options = (ProcessingOptionsTomoSubReconstruction)command.Content[1];
         float3[] coordinates = (float3[])command.Content[2];
@@ -580,6 +583,7 @@ static partial class WorkerProcess
     [MockCommand(WorkerCommandNames.TomoExportParticleSeries)]
     static void MockTomoExportParticleSeries(NamedSerializableObject command)
     {
+        MockPause();
         string path = (string)command.Content[0];
         var options = (ProcessingOptionsTomoSubReconstruction)command.Content[1];
         float3[] coordinates = (float3[])command.Content[2];
