@@ -28,9 +28,16 @@ public static class RelionParticleSeriesExport
             Math.Max(1, (int)Math.Round(dimensionsPhysical.Z / particlePixelSize)));
     }
 
+    // RELION adds rlnTomoHand times the Z of the exported projection matrix
+    // (Tomogram::getCtf; defocusSlope defaults to 1). That matrix comes from
+    // GetAngleInAllTilts, which does not look at AreAnglesInverted.
+    // GetPositionsInOneTilt uses the same Z when the flag is clear. When the
+    // flag is set it recomputes Z with the tilt angle negated and the specimen
+    // Z flipped, and that Z is the negation of the unflipped one. The hand
+    // RELION needs is therefore -1 exactly when the flag is set.
     public static float GetRelionHand(bool areAnglesInverted)
     {
-        return areAnglesInverted ? 1f : -1f;
+        return areAnglesInverted ? -1f : 1f;
     }
 
     public static decimal GetPhaseShiftDegrees(decimal phaseShiftPi)
