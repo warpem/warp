@@ -131,6 +131,23 @@ public class TiltSeriesImportTests : IDisposable
     }
 
     [Fact]
+    public void AnUnavailableTiltKeepsItsDoseIsExcludedFirstAndNeedsNoAverage()
+    {
+        // The second tilt acquired (+3°) has no results: later tilts still count its exposure
+        var entries = Entries(0, 3, -3, 6, -6);
+        AddMovies(entries, a => 10 * Cos(a));
+        File.Delete(movies["tilt_001.tif"].AveragePath);
+        movies["tilt_001.tif"].Unavailable = true;
+        movies["tilt_001.tif"].UnselectManual = true;
+
+        var (rows, exclusions) = TiltSeriesImport.Select(entries, Resolve, new TiltSeriesImportSettings { TiltExposure = 2.5f });
+
+        Assert.Equal(new[] { -6f, -3f, 0f, 6f }, rows.Select(r => r.TiltAngle));
+        Assert.Equal(new[] { 4 * 2.5f, 2 * 2.5f, 0f, 3 * 2.5f }, rows.Select(r => r.Dose));
+        Assert.Equal((3f, TiltExclusionReason.Unavailable), (exclusions.Single().TiltAngle, exclusions.Single().Reason));
+    }
+
+    [Fact]
     public void ManualMaxTiltAndMaskExclusionsCarryTheirReason()
     {
         var entries = Entries(0, 10, -10, 50.04f, -50.06f, 20, -20);

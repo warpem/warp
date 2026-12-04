@@ -35,9 +35,7 @@ public partial class TiltSeries
 
         VolumeDimensionsPhysical = options.DimensionsPhysical;
 
-        int3 DimsVolumeCropped = new int3((int)Math.Round(options.DimensionsPhysical.X / (float)options.BinnedPixelSizeMean / 2) * 2,
-            (int)Math.Round(options.DimensionsPhysical.Y / (float)options.BinnedPixelSizeMean / 2) * 2,
-            (int)Math.Round(options.DimensionsPhysical.Z / (float)options.BinnedPixelSizeMean / 2) * 2);
+        int3 DimsVolumeCropped = options.BinnedVolumeDimensions();
         int SizeSub = options.SubVolumeSize;
         int SizeSubPadded = (int)(SizeSub * options.SubVolumePadding) * 2;
 

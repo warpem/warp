@@ -888,7 +888,7 @@ namespace Warp
 
         /// <summary>
         /// Why the last LoadMeta could not read an existing XML, or null; the movie then keeps whatever was read before the
-        /// failure. TiltSeries has a LoadMeta of its own, which does not set this.
+        /// failure.
         /// </summary>
         public Exception MetaLoadError { get; protected set; }
 

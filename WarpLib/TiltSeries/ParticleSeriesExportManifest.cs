@@ -17,6 +17,9 @@ public static class ParticleSeriesExportManifest
 
     public static int[] GetExportTiltIndices(TiltSeries series, ProcessingOptionsTomoSubReconstruction options)
     {
+        if (options.DoLimitDose && options.NTilts < 0)
+            throw new ArgumentOutOfRangeException(nameof(options), options.NTilts, "The number of lowest-dose tilts to export cannot be negative.");
+
         int[] sorted = series.IndicesSortedDose;
         int count = options.DoLimitDose ? Math.Min(options.NTilts, sorted.Length) : sorted.Length;
         int[] indices = new int[count];

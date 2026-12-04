@@ -20,16 +20,20 @@ WarpWorker2/
     Movie.cs               — LoadStack, MovieProcessCTF, MovieProcessMovement,
                              MovieExportMovie, MovieCreateThumbnail, MoviePickBoxNet,
                              MovieExportParticles (real GPU handlers)
+    MovieLive.cs           — movie denoiser training, denoising, junk segmentation,
+                             particle extraction from STAR
     Service.cs             — LoadGainRef, SetHeaderlessParams, GcCollect,
                              WaitAsyncTasks (shared service commands)
     Tomo.cs                — tilt-series handlers, including LoadTomoDenoiser,
-                             TrainTomoDenoiser and EstimateDefocusHand
+                             TrainTomoDenoiser, EstimateDefocusHand and TomoSlabThumbnails
+    TomoExternal.cs        — handlers that run external tools: AreTomo, AreTomo3,
+                             Etomo, MissAlignment (TomoMissAlignment)
+    Reconstruction.cs, MPA.cs — averaged reconstruction and multi-particle refinement
   MockCommands/
     MovieMock.cs           — deterministic motion, CTF, averages and thumbnails
-    MovieLiveMock.cs       — preparation, mock training, denoising, picking, extraction
+    MovieDenoisingPickingMock.cs — preparation, mock training, denoising, picking, extraction
     MockImages.cs          — managed MRC/PNG writers and explicit service mocks
-    TomoMock.cs            — tilt-series mocks; TrainTomoDenoiser writes a marker model,
-                             EstimateDefocusHand a fixed estimate
+    TomoMock.cs            — tilt-series mocks that write the real commands' files
   DataLoading.cs           — shared data-loading helpers
 ```
 
@@ -101,6 +105,24 @@ file built by `WorkerCommands.LoadStack(...)` is dispatched to the worker's
 
 ---
 
+## External tools
+
+Handlers in `TomoExternal.cs` run their tool through `ExternalProcesses` (WarpLib),
+which streams its stdout and stderr to the per-item log and fails the command on a
+nonzero exit code. A worker that ends itself (a task past its time limit, a failed
+heartbeat, a revoked claim) first kills every running tool with its descendants, so
+a retry never shares the working folder or the GPU with it. On Linux, a tool starts
+under `setpriv --pdeathsig KILL` where `setpriv` works, so it also dies when the
+worker is killed outright; processes the tool starts itself are not covered by that.
+
+`TomoMissAlignment` gives the tool only the worker's GPU (the worker's
+`CUDA_VISIBLE_DEVICES` entry at its device index, or the index itself) and merges
+the refined axis offsets and warp grids into the series' metadata as it is after the
+tool exits. A run that exits 0 without rewriting the working metadata, or without
+any `iter<k>` step folder, fails.
+
+---
+
 ## Mock mode — fully GPU-free
 
 `--mock` skips every CUDA call:
@@ -148,7 +170,7 @@ up the new attribute automatically.
 
 The filesystem protocol, worker claiming, heartbeats, errors and result collection
 are unchanged in mock mode. Movie motion/CTF, averaging, thumbnails, enhancement,
-training, denoising, blob picking and extraction now produce CPU-generated files.
+training, denoising, blob picking and extraction produce CPU-generated files.
 They exercise Relay's actual readers, filters, exports and processing-state logic.
 They do **not** test numerical processing quality or CUDA kernels.
 
@@ -185,17 +207,62 @@ dotnet Warp/bin/WarpWorker2.dll --device 0 --queue-dir /shared/session/tasks \
   training does, walks the training progress file, and writes the same marker
   format with `trainingSeries`, `iterations` and the architecture (`depth`,
   `progressiveDepth`, `maxWidth`).
-- `EstimateDefocusHand` loads each tilt series as real estimation does and writes a
-  fixed `NotFlipped` estimate in the real JSON format: k = 1 ± 0.01, every member
-  agreeing with a slope of 1, all used tilts usable and none skipped.
+- `EstimateDefocusHand` loads each tilt series and its tilt movies as real estimation
+  does. Used tilts whose movie has a local defocus grid of at least 2 × 2 finite
+  nodes give samples that follow the series' geometry with a slope of 1 (−1 when the
+  series path contains `flipped`) plus small noise; tilts without one are skipped,
+  and a series whose detector size cannot be read from its first tilt's average is
+  a missing member. The estimate is the real pooled fit, in the real JSON format.
 - Micrograph previews (`MicrographCreatePreview`) use the real preview math: box binning
   to the requested size and the browser viewer's mean ± 2.5 SD contrast.
 - Saved movie XML includes motion, CTF, 1D spectrum, background/scale and fit-quality
   curves; the 2D spectrum and PNG thumbnail are real readable image files.
 - Missing mock handlers fail the task explicitly. They never fall through to GPU
-  processing. The explicitly registered legacy tomography/MPA log-only mocks remain
-  limited to their historical behavior. BoxNet initialization is a no-op;
-  BoxNet inference is unsupported and fails explicitly.
+  processing. `TomoAutoLevel`, `TomoPeakAlign`, the averaged-reconstruction and the
+  MPA mocks only log. BoxNet initialization is a no-op; BoxNet inference is
+  unsupported and fails explicitly.
+
+#### Tilt series
+
+Tilt-series mocks write the files the real commands write, at the same paths, with
+the real dimensions and pixel sizes. Volumes and stacks are float32 MRCs where the
+real ones may be 16-bit. The specimen is a lattice of Gaussian blobs, one per
+320 Å cell with a jittered centre, which reconstructions show and template matching
+finds. Like the real commands, they read each tilt's raw header for the geometry and
+fail when a tilt average is missing.
+
+- `TomoStack` writes the stack of used tilts at the binned pixel size, the
+  `.rawtlt` and a PNG per used tilt.
+- `TomoAretomo`, `TomoAretomo3` and the Etomo commands (when `DoTiltAlign` is set)
+  write what `ImportAlignments` reads into the tilt-stack folder: an IMOD `.xf` per
+  used, uncut tilt with offsets within ±25 Å, a `.tlt` of refined angles and
+  `_cutviews0.rawtlt`. A searched axis lands within 1.5° of the requested one; a
+  fixed axis is kept exactly. A series path containing `darktilt` cuts the used tilt
+  of highest |angle|.
+- `TomoProcessCTF` writes per-tilt defocus (1 × 1 × N grids around the middle of
+  ZMin–ZMax), astigmatism, phase, 1D spectra, fit quality and backgrounds into the
+  series XML, and a window × window/2 × N power-spectrum stack.
+- `TomoReconstruct` writes the tomogram, the deconvolved one with `DoDeconv`, the
+  odd/even halves with `PrepareDenoising`, and the mid-Z PNG. It skips the 3D CTF
+  volume the real reconstruction writes, which nothing reads.
+- `TomoSlabThumbnails` uses the real slab rendering (`TomogramSlab`).
+- `TomoDenoise` needs a model loaded by `LoadTomoDenoiser` and writes a 3 × 3
+  in-plane average of the tomogram as the denoised one.
+- `TomoMatch` reads the templates' headers and writes the correlation and angle-ID
+  volumes (unless their `DontSave…` options are set) and the peak STAR, with decoy
+  columns when decoys are given. Peaks are the blob centres inside the volume,
+  separated by `PeakDistance` and capped at `NResults` as in the real selection. It
+  writes no picks PNGs.
+- `TomoExportParticleSeries` writes the real table, one stack per particle, the
+  average and the premultiplication manifest. Without projecting particles into the
+  tilts, it counts every particle as visible in every used export tilt.
+  `TomoExportParticleSubtomos` writes subtomograms, their 3D CTFs (a missing wedge in
+  Fourier half layout) and the average.
+- `TomoMissAlignment` runs the real command's sequence with a simulated tool, which
+  leaves `iter0` with the input metadata and eight steps with refined metadata
+  (offsets within ±5 Å, 3 × 3 × N image warp grids) and loss files. A series path
+  containing `missnan` gives steps 3 and 6 an infinite final loss; `missfail` makes
+  the tool exit with code 1.
 
 Aligned movie-stack export (`DoStack`) is currently unsupported by the real movie
 exporter. The CPU mock fails that request explicitly rather than manufacturing a

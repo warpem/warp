@@ -9,32 +9,18 @@ using Warp.Workers;
 namespace WarpWorker2;
 
 // Handlers that shell out to external alignment tools (AreTomo2/AreTomo3, IMOD's
-// batchruntomo/submfg). Each ports the corresponding legacy WarpWorker dispatch
-// verbatim — the heavy lifting is the external process, run synchronously to
-// completion with stdout/stderr streamed to the per-item log.
+// batchruntomo/submfg, MissAlignment). The heavy lifting is the external process,
+// run synchronously to completion with stdout/stderr streamed to the per-item log.
 static partial class WorkerProcess
 {
-    // Forwards a child process' stdout/stderr to the worker's console (per-item log).
-    static DataReceivedEventHandler StreamToConsole =>
-        (sender, args) => { if (args.Data != null) Console.WriteLine(args.Data); };
+    // The tools this worker runs; ending the worker ends them first (EndProcess).
+    static readonly ExternalProcesses Children = new();
 
+    // Runs the tool to completion with its stdout/stderr in the per-item log; a nonzero exit code throws.
     static void RunToCompletion(Process proc, string executableName = null)
     {
-        proc.OutputDataReceived += StreamToConsole;
-        proc.ErrorDataReceived += StreamToConsole;
-
-        proc.Start();
-
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
-
-        proc.WaitForExit();
-
-        if (proc.ExitCode != 0)
-        {
-            string name = executableName ?? proc.StartInfo.FileName;
-            throw new Exception($"{name} exited with code {proc.ExitCode}");
-        }
+        using (proc)
+            Children.Run(proc.StartInfo, executableName, Console.WriteLine);
     }
 
     [Command(WorkerCommandNames.TomoAretomo)]
@@ -287,5 +273,31 @@ static partial class WorkerProcess
 
         if (Options.DoPatchTracking)
             Console.WriteLine($"Finished for {TiltSeriesPath}");
+    }
+
+    [Command(WorkerCommandNames.TomoMissAlignment)]
+    static void TomoMissAlignment(NamedSerializableObject Command)
+    {
+        string SeriesPath = (string)Command.Content[0];
+        string Executable = (string)Command.Content[1];
+        string ConfigPath = (string)Command.Content[2];
+        decimal StackPixelSize = (decimal)Command.Content[3];
+        float3 VolumeDimensions = (float3)Command.Content[4];
+        string ResultPath = (string)Command.Content[5];
+
+        // MissAlignment takes the whole device; resident models would only compete with it. A task without Init
+        // has a different init fingerprint from the tasks that load them, so those load them again.
+        ReleaseGpuMemory();
+        DenoiserModel?.Dispose();
+        DenoiserModel = null;
+
+        var Result = MissAlignment.Run(SeriesPath, Executable, ConfigPath, StackPixelSize, VolumeDimensions, ResultPath,
+                                       DeviceID, Environment.GetEnvironmentVariable("CUDA_VISIBLE_DEVICES"), Info =>
+        {
+            Console.WriteLine($"Executing {Executable} in {Info.WorkingDirectory} with arguments: {string.Join(' ', Info.ArgumentList)}");
+            Children.Run(Info, Executable, Console.WriteLine);
+        });
+        Console.WriteLine($"MissAlignment refined {SeriesPath}: {Result.StepsTotal - Result.StepsFailed}/{Result.StepsTotal} steps succeeded, " +
+                          $"median correction {Result.MedianCorrectionAngstrom?.ToString("F1") ?? "n/a"} Å");
     }
 }

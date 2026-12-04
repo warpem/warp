@@ -42,24 +42,7 @@ public partial class TiltSeries
 
         #region Create STAR table
 
-        tableOut = new Star(new string[]
-        {
-            "rlnTomoName",
-            "rlnTomoParticleId",
-            "rlnCoordinateX",
-            "rlnCoordinateY",
-            "rlnCoordinateZ",
-            "rlnAngleRot",
-            "rlnAngleTilt",
-            "rlnAnglePsi",
-            "rlnTomoParticleName",
-            "rlnOpticsGroup",
-            "rlnImageName",
-            "rlnOriginXAngst",
-            "rlnOriginYAngst",
-            "rlnOriginZAngst",
-            "rlnTomoVisibleFrames"
-        });
+        tableOut = new Star(ParticleSeriesColumns);
 
         #endregion
 
@@ -69,8 +52,7 @@ public partial class TiltSeries
         float PixelSize = (float)options.BinnedPixelSizeMean;
 
         int NParticles = positions.Length / NTilts;
-        List<int> UsedTilts = options.DoLimitDose ? IndicesSortedDose.Take(options.NTilts).ToList() : IndicesSortedDose.ToList();
-        UsedTilts.Sort();
+        List<int> UsedTilts = ParticleSeriesExportManifest.GetExportTiltIndices(this, options).ToList();
 
         Image Images = new Image(new int3(SizeSub, SizeSub, NTilts));
         Image ImagesFT = new Image(new int3(SizeSub, SizeSub, NTilts), true, true);
@@ -160,30 +142,8 @@ public partial class TiltSeries
             }
 
 
-            float3 Position0 = positions[p * NTilts + NTilts / 2] / (float)options.BinnedPixelSizeMean;
-            float3 Angle0 = angles[p * NTilts + NTilts / 2];
-
             string SeriesPath = System.IO.Path.Combine(ProcessingDirectoryName, ToParticleSeriesFilePath(RootName, options.BinnedPixelSizeMean, p + 1));
-            string SeriesPathRelative = Helper.MakePathRelativeTo(SeriesPath, tablePath);
-
-            tableOut.AddRow(new string[]
-            {
-                RootName + ".tomostar",
-                (p + 1).ToString(),
-                Position0.X.ToString("F3", CultureInfo.InvariantCulture),
-                Position0.Y.ToString("F3", CultureInfo.InvariantCulture),
-                Position0.Z.ToString("F3", CultureInfo.InvariantCulture),
-                Angle0.X.ToString("F3", CultureInfo.InvariantCulture),
-                Angle0.Y.ToString("F3", CultureInfo.InvariantCulture),
-                Angle0.Z.ToString("F3", CultureInfo.InvariantCulture),
-                $"{RootName}/{p + 1}",
-                $"{RootName}",
-                SeriesPathRelative,
-                "0.0",
-                "0.0",
-                "0.0",
-                $"[{string.Join(',', Visibility.Select(v => v ? "1" : "0").ToArray())}]"
-            });
+            tableOut.AddRow(ParticleSeriesRow(options, positions, angles, p, SeriesPath, tablePath, Visibility));
 
             // A zero-visible particle is removed from the final STAR table by
             // the manager, so it intentionally has no physical stack.
@@ -241,6 +201,57 @@ public partial class TiltSeries
             tiltMask?.FreeDevice();
 
         #endregion
+    }
+
+    /// <summary>The columns of the particle-series table, as a fresh array per call.</summary>
+    public static string[] ParticleSeriesColumns => new[]
+    {
+        "rlnTomoName",
+        "rlnTomoParticleId",
+        "rlnCoordinateX",
+        "rlnCoordinateY",
+        "rlnCoordinateZ",
+        "rlnAngleRot",
+        "rlnAngleTilt",
+        "rlnAnglePsi",
+        "rlnTomoParticleName",
+        "rlnOpticsGroup",
+        "rlnImageName",
+        "rlnOriginXAngst",
+        "rlnOriginYAngst",
+        "rlnOriginZAngst",
+        "rlnTomoVisibleFrames"
+    };
+
+    /// <summary>
+    /// The table row of particle <paramref name="particle"/> (0-based): its position (in binned pixels) and angles at the
+    /// middle tilt of its trajectory, its stack path relative to <paramref name="tablePath"/>, and which of the export
+    /// tilts show it.
+    /// </summary>
+    public string[] ParticleSeriesRow(ProcessingOptionsTomoSubReconstruction options, float3[] positions, float3[] angles, int particle,
+                                      string stackPath, string tablePath, bool[] visibility)
+    {
+        float3 Position0 = positions[particle * NTilts + NTilts / 2] / (float)options.BinnedPixelSizeMean;
+        float3 Angle0 = angles[particle * NTilts + NTilts / 2];
+
+        return new string[]
+        {
+            RootName + ".tomostar",
+            (particle + 1).ToString(),
+            Position0.X.ToString("F3", CultureInfo.InvariantCulture),
+            Position0.Y.ToString("F3", CultureInfo.InvariantCulture),
+            Position0.Z.ToString("F3", CultureInfo.InvariantCulture),
+            Angle0.X.ToString("F3", CultureInfo.InvariantCulture),
+            Angle0.Y.ToString("F3", CultureInfo.InvariantCulture),
+            Angle0.Z.ToString("F3", CultureInfo.InvariantCulture),
+            $"{RootName}/{particle + 1}",
+            $"{RootName}",
+            Helper.MakePathRelativeTo(stackPath, tablePath),
+            "0.0",
+            "0.0",
+            "0.0",
+            $"[{string.Join(',', visibility.Select(v => v ? "1" : "0").ToArray())}]"
+        };
     }
 
     /// <summary>

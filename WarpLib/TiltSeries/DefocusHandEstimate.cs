@@ -59,18 +59,11 @@ public sealed class DefocusHandMeasurement
     /// <param name="volumeDimensionsPhysical">The tomogram's dimensions in Å, which set the specimen's centre.</param>
     public static DefocusHandMeasurement Measure(TiltSeries series, IReadOnlyList<Movie> tiltMovies, float3 volumeDimensionsPhysical)
     {
-        if (!(volumeDimensionsPhysical.X > 0 && volumeDimensionsPhysical.Y > 0 && volumeDimensionsPhysical.Z > 0))
-            throw new ArgumentOutOfRangeException(nameof(volumeDimensionsPhysical), "The volume dimensions must be positive.");
+        if (Unmeasurable(series, tiltMovies, volumeDimensionsPhysical) is { } missing)
+            return missing;
 
         int n = series.NTilts;
         float2 image = series.ImageDimensionsPhysical;
-        if (!(image.X > 0 && image.Y > 0))
-            return Missing("The tilt series has no detector size.");
-        if (tiltMovies.Count != n)
-            return Missing($"{tiltMovies.Count} tilt movies for {n} tilts.");
-        if (n < DefocusHandEstimate.MinUsableTilts)
-            return Missing($"The tilt series has {n} tilts; at least {DefocusHandEstimate.MinUsableTilts} are needed.");
-
         float offset = Math.Min(image.X, image.Y) / 4;
         float3 centre = volumeDimensionsPhysical / 2;
         float3[] ends =
@@ -131,7 +124,28 @@ public sealed class DefocusHandMeasurement
         return FromSamples(samples, usable, skipped);
     }
 
-    private static bool HasLocalDefocus(CubicGrid grid) =>
+    /// <summary>
+    /// The missing measurement of a series that lacks what <see cref="Measure"/> needs before it evaluates any geometry
+    /// (a detector size, a movie for each tilt, enough tilts), or null. Non-positive volume dimensions throw.
+    /// </summary>
+    public static DefocusHandMeasurement Unmeasurable(TiltSeries series, IReadOnlyList<Movie> tiltMovies, float3 volumeDimensionsPhysical)
+    {
+        if (!(volumeDimensionsPhysical.X > 0 && volumeDimensionsPhysical.Y > 0 && volumeDimensionsPhysical.Z > 0))
+            throw new ArgumentOutOfRangeException(nameof(volumeDimensionsPhysical), "The volume dimensions must be positive.");
+
+        int n = series.NTilts;
+        float2 image = series.ImageDimensionsPhysical;
+        if (!(image.X > 0 && image.Y > 0))
+            return Missing("The tilt series has no detector size.");
+        if (tiltMovies.Count != n)
+            return Missing($"{tiltMovies.Count} tilt movies for {n} tilts.");
+        if (n < DefocusHandEstimate.MinUsableTilts)
+            return Missing($"The tilt series has {n} tilts; at least {DefocusHandEstimate.MinUsableTilts} are needed.");
+        return null;
+    }
+
+    /// <summary>A tilt movie's defocus grid can be compared across the image: at least 2 × 2 nodes, all finite.</summary>
+    public static bool HasLocalDefocus(CubicGrid grid) =>
         grid != null && grid.Dimensions.X >= 2 && grid.Dimensions.Y >= 2 && grid.Values.All(float.IsFinite);
 
     private static bool InImage(float3 normalized) => normalized.X >= 0 && normalized.X <= 1 && normalized.Y >= 0 && normalized.Y <= 1;
@@ -186,6 +200,10 @@ public sealed record DefocusHandEstimate(DefocusHandVerdict Verdict, double? Slo
     /// handedness. A series whose detector size cannot be read is a missing member.
     /// </summary>
     public static DefocusHandEstimate FromSeriesFiles(IReadOnlyList<string> seriesPaths, float3 volumeDimensionsPhysical) =>
+        FromSeriesFiles(seriesPaths, (series, movies) => DefocusHandMeasurement.Measure(series, movies, volumeDimensionsPhysical));
+
+    /// <summary><see cref="FromSeriesFiles(IReadOnlyList{string}, float3)"/> with the measurement of each loaded series and its tilt movies given.</summary>
+    public static DefocusHandEstimate FromSeriesFiles(IReadOnlyList<string> seriesPaths, Func<TiltSeries, Movie[], DefocusHandMeasurement> measure) =>
         Fit(seriesPaths.Select(path =>
         {
             var series = new TiltSeries(path);
@@ -193,7 +211,7 @@ public sealed record DefocusHandEstimate(DefocusHandVerdict Verdict, double? Slo
             catch (Exception e) { return DefocusHandMeasurement.Missing("The detector size could not be read from the first tilt's average: " + e.Message); }
 
             var movies = series.TiltMoviePaths.Select(m => new Movie(Path.Combine(series.DataOrProcessingDirectoryName, m))).ToArray();
-            return DefocusHandMeasurement.Measure(series, movies, volumeDimensionsPhysical);
+            return measure(series, movies);
         }).ToArray());
 
     /// <summary>Atomic, so a reader never sees half a file.</summary>
