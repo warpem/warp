@@ -68,6 +68,28 @@ public sealed class TiltSeriesOutputFormatTests : IDisposable
     }
 
     [Fact]
+    public void AMatchRowsFractionalPositionReadsBackAsTheSamePositionInAngstroms()
+    {
+        var options = new OptionsWarp();
+        options.Import.PixelSize = 1.5M;
+        options.Tomo.DimensionsX = 4000; options.Tomo.DimensionsY = 3800; options.Tomo.DimensionsZ = 1500;
+        var series = Series("ts 1", 3);
+        series.VolumeDimensionsPhysical = new float3(6000, 5700, 2250);
+
+        // The far corner too, where decoding by one voxel fewer than the volume's size would be off by a whole pixel
+        foreach (var position in new[] { new float3(4500, 1425, 750), new float3(6000, 5700, 2250) })
+        {
+            string[] row = series.MatchTableRow(position, new float3(0, 0, 0), 1, 0, 1, null);
+            var fraction = new float3(float.Parse(row[0], CultureInfo.InvariantCulture), float.Parse(row[1], CultureInfo.InvariantCulture),
+                                      float.Parse(row[2], CultureInfo.InvariantCulture));
+            var decoded = options.NormalizedTomoPositionAngstrom(fraction);
+            Assert.Equal(position.X, decoded.X, 0.01f);
+            Assert.Equal(position.Y, decoded.Y, 0.01f);
+            Assert.Equal(position.Z, decoded.Z, 0.01f);
+        }
+    }
+
+    [Fact]
     public void PeaksAreKeptByDescendingScoreInInputOrderForTiesAndListedInZYXOrder()
     {
         // At 12.5 Å per voxel; peak 1 ties with peak 0 and is too close to it, peak 3 sits exactly at the minimum distance from peak 2.

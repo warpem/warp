@@ -639,6 +639,12 @@ namespace Warp
         }
 
         /// <summary>
+        /// A position given as a fraction of the tomogram's physical size, the way template matching writes it, in Å.
+        /// </summary>
+        public float3 NormalizedTomoPositionAngstrom(float3 fraction) =>
+            fraction * new float3((float)Tomo.DimensionsX, (float)Tomo.DimensionsY, (float)Tomo.DimensionsZ) * (float)Import.PixelSize;
+
+        /// <summary>
         /// The options a tilt-series particle export runs with: <paramref name="box"/> px at <paramref name="pixelAngstrom"/>,
         /// 2D tilt stacks or subtomograms, the input images normalized unless told otherwise, subtomograms normalized
         /// unless told otherwise, the <paramref name="nTilts"/> least exposed tilts when given, and CTF-premultiplied

@@ -300,12 +300,7 @@ namespace WarpTools.Commands
                     {
                         // get positions
                         if (cli.InputCoordinatesAreNormalized)
-                        {
-                            xyz[tsParticleIdx[p]].X *= (float)(cli.Options.Tomo.DimensionsX - 1);
-                            xyz[tsParticleIdx[p]].Y *= (float)(cli.Options.Tomo.DimensionsY - 1);
-                            xyz[tsParticleIdx[p]].Z *= (float)(cli.Options.Tomo.DimensionsZ - 1);
-                            tsParticleXyzAngstroms[p] = xyz[tsParticleIdx[p]] * (float)cli.Options.Import.PixelSize;
-                        }
+                            tsParticleXyzAngstroms[p] = cli.Options.NormalizedTomoPositionAngstrom(xyz[tsParticleIdx[p]]);
                         else
                             tsParticleXyzAngstroms[p] = xyz[tsParticleIdx[p]] * (float)cli.InputPixelSize;
 
