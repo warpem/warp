@@ -34,7 +34,7 @@ namespace Warp
         public static readonly string TiltStackDirName = "tiltstack";
         public string TiltStackDir => IOPath.Combine(ProcessingDirectoryName, TiltStackDirName, RootName);
 
-        public static string ToTiltStackPath (string name) => IOPath.Combine(TiltStackDirName, Helper.PathToName(name) + ".st");
+        public static string ToTiltStackPath (string name) => IOPath.Combine(TiltStackDirName, Helper.PathToName(name), Helper.PathToName(name) + ".st");
         
         public static readonly string TiltStackThumbnailDirName = "thumbnails";
         public string TiltStackThumbnailDir => IOPath.Combine(TiltStackDir, TiltStackThumbnailDirName);
@@ -46,7 +46,7 @@ namespace Warp
                                                                                                              Helper.PathToName(tiltName) + ".png");
         public string TiltStackPath => IOPath.Combine(TiltStackDir, RootName + ".st");
 
-        public static string ToAngleFilePath (string name) => IOPath.Combine(TiltStackDirName, Helper.PathToName(name) + ".rawtlt");
+        public static string ToAngleFilePath (string name) => IOPath.Combine(TiltStackDirName, Helper.PathToName(name), Helper.PathToName(name) + ".rawtlt");
         public string AngleFilePath => IOPath.Combine(TiltStackDir, RootName + ".rawtlt");
 
         public static string ToTomogramWithPixelSize(string name, decimal pixelSize) => $"{Helper.PathToName(name)}_{pixelSize:F2}Apx";

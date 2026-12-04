@@ -103,6 +103,10 @@ public sealed partial class WarpMockWorkerTests
         Assert.Equal(used.Select(t => TomoAngles[t].ToString("F2", CultureInfo.InvariantCulture)), File.ReadAllLines(series.AngleFilePath));
         Assert.Equal(TomoVolume, series.VolumeDimensionsPhysical);
         Assert.Equal(new float2(1600, 1200), series.ImageDimensionsPhysical);
+        // The static helpers name the files the stack wrote, relative to the processing folder.
+        Assert.True(File.Exists(Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToTiltStackPath(path))));
+        Assert.Equal(Path.GetFullPath(series.TiltStackPath), Path.GetFullPath(Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToTiltStackPath(path))));
+        Assert.Equal(Path.GetFullPath(series.AngleFilePath), Path.GetFullPath(Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToAngleFilePath(path))));
         foreach (int t in used)
             ValidatePng(series.TiltStackThumbnailPath(series.TiltMoviePaths[t]), 200, 150);
         Assert.False(File.Exists(series.TiltStackThumbnailPath(series.TiltMoviePaths[2])));

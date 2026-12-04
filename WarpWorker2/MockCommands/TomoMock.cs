@@ -572,7 +572,10 @@ static partial class WorkerProcess
 
     /// <summary>
     /// Writes the real export's table, stacks and average. Without the native projection of each particle into the
-    /// tilts, the mock counts every particle as visible in every used export tilt.
+    /// tilts, the mock counts every particle as visible in every used export tilt; in a series whose path names
+    /// "narrowview", a tilt shows only the central half of the volume across the tilt axis (taken as Y), so particles
+    /// projected outside it are missing from that tilt. In a series whose path names "lostexport", the worker finishes
+    /// without leaving the table.
     /// </summary>
     [MockCommand(WorkerCommandNames.TomoExportParticleSeries)]
     static void MockTomoExportParticleSeries(NamedSerializableObject command)
@@ -593,12 +596,20 @@ static partial class WorkerProcess
         float pixelSize = (float)options.BinnedPixelSizeMean;
         uint seed = MockSeed(path);
         int[] exported = ParticleSeriesExportManifest.GetExportTiltIndices(series, options);
-        bool[] visibility = Helper.IndexedSubset(series.UseTilt, exported);
-        int visible = visibility.Count(v => v);
+        bool[] used = Helper.IndexedSubset(series.UseTilt, exported);
+        bool narrow = MockVariant(path, "narrowview");
+        float3 center = series.VolumeDimensionsPhysical / 2;
+        bool InView(float3 position, float degrees)
+        {
+            float angle = degrees * Helper.ToRad;
+            return MathF.Abs((position.X - center.X) * MathF.Cos(angle) + (position.Z - center.Z) * MathF.Sin(angle)) <= center.X / 2;
+        }
 
         var table = new Star(TiltSeries.ParticleSeriesColumns);
         for (int p = 0; p < particles; p++)
         {
+            bool[] visibility = narrow ? used.Select((u, i) => u && InView(coordinates[p * series.NTilts + exported[i]], series.Angles[exported[i]])).ToArray() : used;
+            int visible = visibility.Count(v => v);
             string stack = Path.Combine(series.ProcessingDirectoryName, TiltSeries.ToParticleSeriesFilePath(series.RootName, options.BinnedPixelSizeMean, p + 1));
             table.AddRow(series.ParticleSeriesRow(options, coordinates, angles, p, stack, pathsRelativeTo, visibility));
             // As in the real export, a particle no tilt shows has no stack.
@@ -609,6 +620,11 @@ static partial class WorkerProcess
                      new int3(box, box, exported.Length), pixelSize, (x, y, z) => MockParticle(seed, box, x, y, z) * .2f);
 
         series.SaveMeta();
+        if (MockVariant(path, "lostexport"))
+        {
+            Console.WriteLine($"[MOCK] Particle series table of {path} left unwritten");
+            return;
+        }
         if (!string.IsNullOrEmpty(pathTableOut))
             table.Save(pathTableOut);
         ParticleSeriesExportManifest.Capture(series, options, pathTableOut);

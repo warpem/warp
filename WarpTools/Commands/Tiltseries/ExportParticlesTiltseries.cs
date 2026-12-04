@@ -240,7 +240,8 @@ namespace WarpTools.Commands
             #region Prepare WarpWorker options and output-related variables
 
             ProcessingOptionsTomoSubReconstruction ExportOptions =
-                PrepareWarpWorkerExportOptions(cli, cli.Options);
+                cli.Options.GetProcessingTomoParticleExport((decimal)cli.OutputPixelSize, cli.ParticleDiameter, cli.OutputBoxSize, cli.Output3DParticles,
+                                                             cli.DontNormalizeInputImages, cli.DontNormalizeSubtomos, cli.OutputNTilts, cli.DontPremultiply);
             int OutputImageDimensionality = DetermineOutputImageDimensionality(cli);
 
             var SubvolumeTables = new Dictionary<string, Star>();
@@ -463,33 +464,6 @@ namespace WarpTools.Commands
 
             return particlesTable;
         }
-
-        private ProcessingOptionsTomoSubReconstruction PrepareWarpWorkerExportOptions(
-            ExportParticlesTiltseriesOptions cli,
-            OptionsWarp options
-        )
-        {
-            options.Tasks.TomoSubReconstructPixel = (decimal)cli.OutputPixelSize;
-            options.Tasks.TomoSubReconstructDiameter = cli.ParticleDiameter;
-            options.Tasks.TomoSubReconstructBox = cli.OutputBoxSize;
-            options.Tasks.Export2DBoxSize = cli.OutputBoxSize;
-            options.Tasks.Export2DParticleDiameter = cli.OutputBoxSize;
-            options.Tasks.InputNormalize = !cli.DontNormalizeInputImages;
-
-            options.Tasks.OutputNormalize =
-                cli.Output3DParticles && !cli.DontNormalizeSubtomos;
-            if (cli.OutputNTilts != null)
-            {
-                options.Tasks.TomoSubReconstructDoLimitDose = true;
-                options.Tasks.TomoSubReconstructNTilts = (int)cli.OutputNTilts;
-            }
-
-            ProcessingOptionsTomoSubReconstruction ExportOptions =
-                options.GetProcessingTomoSubReconstruction();
-            ExportOptions.DontPremultiply = cli.DontPremultiply;
-            return ExportOptions;
-        }
-
 
         private int DetermineOutputImageDimensionality(
             ExportParticlesTiltseriesOptions cli)

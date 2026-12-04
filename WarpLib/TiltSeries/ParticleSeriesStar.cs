@@ -297,13 +297,7 @@ public static class ParticleSeriesStar
 
         int nParticlesBeforeFiltering = tableParticles.RowCount;
         tableParticles.RemoveRowsWhere(columnName: "rlnTomoVisibleFrames",
-                                       match: s =>
-                                       {
-                                           int[] visibility = s.Trim('[', ']').Split(',').Select(int.Parse).ToArray();
-                                           int nVisible = visibility.Count(value => value != 0);
-                                           int nMissing = visibility.Length - nVisible;
-                                           return nVisible == 0 || nMissing > maxMissingTilts;
-                                       });
+                                       match: s => !Visible(s, maxMissingTilts));
         if (Helper.IsDebug)
             Console.WriteLine($"{nParticlesBeforeFiltering} -> {tableParticles.RowCount} particles after removing particles not visible in more than {maxMissingTilts} tilt images");
 
@@ -338,6 +332,18 @@ public static class ParticleSeriesStar
                           "\n" +
                           $"_rlnTomoParticlesFile   {particleFile}\n" +
                           $"_rlnTomoTomogramsFile   {tomogramsFile}\n");
+    }
+
+    /// <summary>
+    /// Whether a 2D particle with this rlnTomoVisibleFrames value ("[1,0,1,...]") is exported: visible in at least one
+    /// tilt and missing from at most <paramref name="maxMissingTilts"/>.
+    /// </summary>
+    public static bool Visible(string visibleFrames, int maxMissingTilts)
+    {
+        int[] visibility = visibleFrames.Trim('[', ']').Split(',').Select(int.Parse).ToArray();
+        int nVisible = visibility.Count(value => value != 0);
+        int nMissing = visibility.Length - nVisible;
+        return nVisible > 0 && nMissing <= maxMissingTilts;
     }
 
     /// <summary>Writes the 3D export: all series' subvolume tables combined into one STAR file.</summary>

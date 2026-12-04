@@ -638,6 +638,33 @@ namespace Warp
             return Result;
         }
 
+        /// <summary>
+        /// The options a tilt-series particle export runs with: <paramref name="box"/> px at <paramref name="pixelAngstrom"/>,
+        /// 2D tilt stacks or subtomograms, the input images normalized unless told otherwise, subtomograms normalized
+        /// unless told otherwise, the <paramref name="nTilts"/> least exposed tilts when given, and CTF-premultiplied
+        /// tilt stacks unless <paramref name="dontPremultiply"/>. Sets the task settings it reads from.
+        /// </summary>
+        public ProcessingOptionsTomoSubReconstruction GetProcessingTomoParticleExport(decimal pixelAngstrom, int diameterAngstrom, int box, bool subtomograms,
+                                                                                      bool dontNormalizeInput, bool dontNormalizeSubtomos, int? nTilts, bool dontPremultiply)
+        {
+            Tasks.TomoSubReconstructPixel = pixelAngstrom;
+            Tasks.TomoSubReconstructDiameter = diameterAngstrom;
+            Tasks.TomoSubReconstructBox = box;
+            Tasks.Export2DBoxSize = box;
+            Tasks.Export2DParticleDiameter = box;
+            Tasks.InputNormalize = !dontNormalizeInput;
+            Tasks.OutputNormalize = subtomograms && !dontNormalizeSubtomos;
+            if (nTilts is { } n)
+            {
+                Tasks.TomoSubReconstructDoLimitDose = true;
+                Tasks.TomoSubReconstructNTilts = n;
+            }
+
+            ProcessingOptionsTomoSubReconstruction Result = GetProcessingTomoSubReconstruction();
+            Result.DontPremultiply = dontPremultiply;
+            return Result;
+        }
+
         public ProcessingOptionsTomoSubReconstruction GetProcessingTomoSubReconstruction()
         {
             decimal BinTimes = (decimal)Math.Log((double)(Tasks.TomoSubReconstructPixel / Import.PixelSize), 2.0);
