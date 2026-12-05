@@ -105,9 +105,10 @@ static partial class WorkerProcess
 
     /// <summary>
     /// What an aligner leaves for ImportAlignments, all in the tilt-stack folder: an IMOD .xf with one line per used,
-    /// uncut tilt (shifts in stack pixels), a .tlt of refined angles, and a _cutviews0.rawtlt of the angles it excluded,
-    /// which is empty unless the series path contains "darktilt". A searched axis lands within 1.5° of the requested one;
-    /// a fixed axis is kept exactly.
+    /// uncut tilt (shifts in stack pixels), a .tlt of angles refined by up to 0.3°, and a _cutviews0.rawtlt of the angles
+    /// it excluded, which is empty unless AreTomo aligns a series whose path contains "darktilt"; Etomo cuts none. A
+    /// searched axis lands within 1.5° of the requested one; a fixed axis is kept exactly. The Etomo tools also leave
+    /// tiltalign's align.log, whose per-view residual table numbers the views by their place in the stack.
     /// </summary>
     static void MockAlign(string path, decimal axisAngle, bool searchAxis, string tool)
     {
@@ -121,7 +122,7 @@ static partial class WorkerProcess
 
         uint seed = MockSeed(path);
         float axis = (float)axisAngle + (searchAxis ? 1.5f * MockNoise(seed, 0, 0, 7) : 0);
-        int[] cut = MockVariant(path, "darktilt") ? [used.OrderByDescending(t => Math.Abs(series.Angles[t])).First()] : [];
+        int[] cut = tool.StartsWith("AreTomo", StringComparison.Ordinal) && MockVariant(path, "darktilt") ? [used.OrderByDescending(t => Math.Abs(series.Angles[t])).First()] : [];
         // An .xf line rotates the tilt image by −axis (ImportAlignments reads the axis as atan2(−a21, a11)).
         Matrix3 rotation = Matrix3.RotateZ(-axis * Helper.ToRad);
         float stackPixel = stack.PixelSize.X;
@@ -135,14 +136,37 @@ static partial class WorkerProcess
             float3 shift = rotation * (offset / stackPixel);
             xf.Add(string.Join(' ', new[] { rotation.M11, rotation.M12, rotation.M21, rotation.M22, -shift.X, -shift.Y }
                                         .Select(v => v.ToString("F7", CultureInfo.InvariantCulture))));
-            tlt.Add((series.Angles[t] + .05f * MockNoise(seed, t, 0, 10)).ToString("F2", CultureInfo.InvariantCulture));
+            tlt.Add((series.Angles[t] + .3f * MockNoise(seed, t, 0, 10)).ToString("F2", CultureInfo.InvariantCulture));
         }
         File.WriteAllLines(Path.Combine(series.TiltStackDir, series.RootName + ".xf"), xf);
         File.WriteAllLines(Path.Combine(series.TiltStackDir, series.RootName + ".tlt"), tlt);
         File.WriteAllLines(Path.Combine(series.TiltStackDir, series.RootName + "_cutviews0.rawtlt"),
                            cut.Select(t => series.Angles[t].ToString("F2", CultureInfo.InvariantCulture)));
+        if (tool.StartsWith("Etomo", StringComparison.Ordinal))
+            File.WriteAllLines(Path.Combine(series.TiltStackDir, "align.log"), MockTiltAlignLog(series, used, axis, seed));
 
         Console.WriteLine($"[MOCK] Synthetic {tool} alignment for {path}: axis {axis:F2}°, {cut.Length} tilts cut");
+    }
+
+    /// <summary>tiltalign's solution table (residuals in nm, growing towards high tilt) and its mean residual line.</summary>
+    static IEnumerable<string> MockTiltAlignLog(TiltSeries series, int[] used, float axis, uint seed)
+    {
+        var residuals = new List<float>();
+        yield return " Projection points used in this fit";
+        yield return "";
+        yield return " view   rotation    tilt    deltilt     mag      dmag      skew    resid-nm";
+        for (int view = 0; view < used.Length; view++)
+        {
+            int t = used[view];
+            float residual = 0.4f + 0.1f * MathF.Abs(MockNoise(seed, t, 0, 11)) + MathF.Abs(series.Angles[t]) / 200;
+            residuals.Add(residual);
+            yield return string.Format(CultureInfo.InvariantCulture, "{0,5} {1,9:F1} {2,9:F2} {3,8:F2} {4,9:F4} {5,9:F4} {6,8:F2} {7,9:F3}",
+                                       view + 1, axis, series.Angles[t], 0f, 1f, 0f, 0f, residual);
+        }
+        float mean = residuals.Count == 0 ? 0 : residuals.Average();
+        float sd = residuals.Count == 0 ? 0 : MathF.Sqrt(residuals.Select(r => (r - mean) * (r - mean)).Average());
+        yield return "";
+        yield return string.Format(CultureInfo.InvariantCulture, " Residual error mean and sd:   {0,8:F3} {1,8:F3} nm", mean, sd);
     }
 
     [MockCommand(WorkerCommandNames.TomoAretomo)]

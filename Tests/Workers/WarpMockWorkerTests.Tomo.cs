@@ -122,7 +122,8 @@ public sealed partial class WarpMockWorkerTests
         Assert.True(fixedAxis.Select(l => l.Offset).Distinct().Count() > 1);
         float[] refined = File.ReadAllLines(tlt).Select(v => float.Parse(v, CultureInfo.InvariantCulture)).ToArray();
         Assert.Equal(used.Length, refined.Length);
-        Assert.All(used.Zip(refined), p => Assert.InRange(p.Second, TomoAngles[p.First] - .06f, TomoAngles[p.First] + .06f));
+        Assert.All(used.Zip(refined), p => Assert.InRange(p.Second, TomoAngles[p.First] - .31f, TomoAngles[p.First] + .31f));
+        Assert.Contains(used.Zip(refined), p => Math.Abs(p.Second - TomoAngles[p.First]) > .05f);
         Assert.Empty(File.ReadAllLines(Path.Combine(series.TiltStackDir, "tsA_cutviews0.rawtlt")));
 
         var aretomo3 = TomoOptions<ProcessingOptionsTomoAretomo3>(); aretomo3.AxisAngle = 85; aretomo3.DoAxisSearch = true;
@@ -334,6 +335,37 @@ public sealed partial class WarpMockWorkerTests
         Assert.Equal(["-36.00"], File.ReadAllLines(Path.Combine(series.TiltStackDir, series.RootName + "_cutviews0.rawtlt")));
         Assert.Equal(6, ReadXf(Path.Combine(series.TiltStackDir, series.RootName + ".xf"), (float)TomoPixel).Length);
         Assert.Equal(6, File.ReadAllLines(Path.Combine(series.TiltStackDir, series.RootName + ".tlt")).Length);
+    }
+
+    [Fact]
+    public void EtomoLeavesTiltalignResidualsByStackViewAndCutsNoTilt()
+    {
+        Directory.CreateDirectory(root);
+        // Tilt 2 (−12°) is not in the stack; the path asks AreTomo to cut its darkest tilt, which Etomo never does.
+        string path = TomoSeries("tsDarktiltLog", unused: 2);
+        RunTask("stack", [WorkerCommands.TomoStack(path, TomoOptions<ProcessingOptionsTomoStack>())]);
+        var series = new TiltSeries(path);
+        string log = Path.Combine(series.TiltStackDir, "align.log");
+        var aretomo = TomoOptions<ProcessingOptionsTomoAretomo>(); aretomo.AxisAngle = 85;
+        RunTask("aretomo", [WorkerCommands.TomoAretomo(path, aretomo)]);
+        Assert.False(File.Exists(log));
+
+        var patch = TomoOptions<ProcessingOptionsTomoEtomoPatch>(); patch.AxisAngle = 85; patch.DoTiltAlign = true;
+        RunTask("patch-align", [WorkerCommands.TomoEtomoPatchTrack(path, patch)]);
+        Assert.Empty(File.ReadAllLines(Path.Combine(series.TiltStackDir, series.RootName + "_cutviews0.rawtlt")));
+
+        string[] lines = File.ReadAllLines(log);
+        int header = Array.FindIndex(lines, l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [.., "resid-nm"]);
+        Assert.True(header >= 0);
+        var rows = lines.Skip(header + 1).TakeWhile(l => l.Trim().Length > 0).Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+        Assert.All(rows, r => Assert.Equal(8, r.Length));
+        // View k is the stack's k-th image: the tilts in the stack, in order.
+        Assert.Equal([1, 2, 3, 4, 5, 6], rows.Select(r => int.Parse(r[0], CultureInfo.InvariantCulture)));
+        Assert.Equal(TomoAngles.Where((_, t) => t != 2).Select(a => (float)a), rows.Select(r => float.Parse(r[2], CultureInfo.InvariantCulture)));
+        float[] residuals = rows.Select(r => float.Parse(r[7], CultureInfo.InvariantCulture)).ToArray();
+        Assert.All(residuals, r => Assert.InRange(r, .4f, 1f));
+        string mean = Assert.Single(lines, l => l.Contains("Residual error mean and sd:"));
+        Assert.Equal(residuals.Average(), float.Parse(mean.Split(':')[1].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0], CultureInfo.InvariantCulture), 2);
     }
 
     [Fact]
