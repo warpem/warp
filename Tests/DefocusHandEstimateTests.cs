@@ -127,18 +127,6 @@ public sealed class DefocusHandEstimateTests : IDisposable
         Assert.Equal(estimate.Members, loaded.Members);
     }
 
-    [Fact]
-    public void TheWorkerCommandCarriesItsInputsThroughSerialization()
-    {
-        var command = JsonSerializer.Deserialize<NamedSerializableObject>(JsonSerializer.Serialize(
-            WorkerCommands.EstimateDefocusHand(["a.tomostar", "b.tomostar"], new float3(6400, 6000, 2400), "hand.json")));
-
-        Assert.Equal(WorkerCommandNames.EstimateDefocusHand, command.Name);
-        Assert.Equal(new[] { "a.tomostar", "b.tomostar" }, (string[])command.Content[0]);
-        Assert.Equal(new float3(6400, 6000, 2400), (float3)command.Content[1]);
-        Assert.Equal("hand.json", command.Content[2]);
-    }
-
     #endregion
 
     #region Measurement through Warp's geometry

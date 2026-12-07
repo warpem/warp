@@ -435,23 +435,4 @@ public sealed partial class WarpMockWorkerTests
         Assert.Equal("miss-alignment exited with code 1", MissAlignmentResult.Load(failResult).Error);
         Assert.Equal(failXml, File.ReadAllBytes(new TiltSeries(failPath).XMLPath));
     }
-
-    [Fact]
-    public void DefocusHandEstimationUsesTheTiltMoviesLocalDefocus()
-    {
-        Directory.CreateDirectory(root);
-        string measured = TomoSeries("tsHand"), flat = TomoSeries("tsFlat", new int2(1, 1)), flipped = TomoSeries("tsHandflipped");
-
-        string output = Path.Combine(root, "hand", "estimate.json");
-        RunTask("hand", [WorkerCommands.EstimateDefocusHand([measured, flat], TomoVolume, output)]);
-        var estimate = DefocusHandEstimate.Load(output);
-        Assert.Equal(DefocusHandVerdict.NotFlipped, estimate.Verdict);
-        Assert.InRange(estimate.Slope!.Value, .9, 1.1);
-        Assert.Equal(7, estimate.Members[0].UsableTilts);
-        Assert.Equal((0, 7), (estimate.Members[1].UsableTilts, estimate.Members[1].SkippedTilts));
-        Assert.Null(estimate.Members[1].Slope);
-
-        RunTask("hand-flipped", [WorkerCommands.EstimateDefocusHand([flipped], TomoVolume, output)]);
-        Assert.Equal(DefocusHandVerdict.Flipped, DefocusHandEstimate.Load(output).Verdict);
-    }
 }

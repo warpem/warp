@@ -386,48 +386,6 @@ static partial class WorkerProcess
     }
 
     /// <summary>
-    /// Real estimation compares each used tilt's local defocus grid with the geometry; the mock checks for the same grids
-    /// and synthesizes the comparison for the tilts that have one, with the sign flipped when the series path contains
-    /// "flipped". Series without such grids are missing members, as they are for the real estimate.
-    /// </summary>
-    [MockCommand(WorkerCommandNames.EstimateDefocusHand)]
-    static void MockEstimateDefocusHand(NamedSerializableObject command)
-    {
-        string[] seriesPaths = (string[])command.Content[0];
-        float3 volume = (float3)command.Content[1];
-        string outputPath = (string)command.Content[2];
-        MockPause();
-
-        var estimate = DefocusHandEstimate.FromSeriesFiles(seriesPaths, (series, movies) =>
-        {
-            if (DefocusHandMeasurement.Unmeasurable(series, movies, volume) is { } missing)
-                return missing;
-
-            uint seed = MockSeed(series.Path);
-            float sign = MockVariant(series.Path, "flipped") ? -1 : 1;
-            float offset = Math.Min(series.ImageDimensionsPhysical.X, series.ImageDimensionsPhysical.Y) / 4;
-            var samples = new List<DefocusHandSample>();
-            int usable = 0, skipped = 0;
-            foreach (int t in MockUsedTilts(series))
-            {
-                if (!DefocusHandMeasurement.HasLocalDefocus(movies[t].GridCTFDefocus)) { skipped++; continue; }
-                float sin = MathF.Sin(series.Angles[t] * Helper.ToRad), axis = series.TiltAxisAngles[t] * Helper.ToRad;
-                for (int direction = 0; direction < 2; direction++)
-                {
-                    // The depth difference, in µm, between two points 2·offset apart along X or Y: the axis points along
-                    // (−sin α, cos α), so only their separation across it, along (cos α, sin α), tilts out of the plane.
-                    double predicted = 2 * offset * sin * (direction == 0 ? MathF.Cos(axis) : MathF.Sin(axis)) * 1e-4;
-                    samples.Add(new(direction, predicted, sign * predicted + .001 * MockNoise(seed, t, direction, 12)));
-                }
-                usable++;
-            }
-            return DefocusHandMeasurement.FromSamples(samples, usable, skipped);
-        });
-        estimate.Save(outputPath);
-        Console.WriteLine($"[MOCK] Defocus handedness of {seriesPaths.Length} tilt series: {estimate.Verdict}");
-    }
-
-    /// <summary>
     /// Leaves what MissAlignment's infer leaves in the prepared working folder: iter0 with the input alignment, then eight
     /// steps, each with the rewritten alignment and a loss file, the last of which is the working copy. A series path
     /// containing "missnan" makes steps 3 and 6 end at an infinite loss; "missfail" makes the tool exit with an error.

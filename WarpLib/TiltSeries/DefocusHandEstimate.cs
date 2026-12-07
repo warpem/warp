@@ -197,16 +197,16 @@ public sealed record DefocusHandEstimate(DefocusHandVerdict Verdict, double? Slo
 
     /// <summary>
     /// Loads each tilt series and its tilt movies, reads the detector size from the first tilt's average, and fits the
-    /// handedness. A series whose detector size cannot be read is a missing member.
+    /// handedness from <paramref name="measure"/> of each series and its tilt movies. A series whose detector size cannot be
+    /// read is a missing member. A relative data directory in a series' metadata is taken relative to
+    /// <paramref name="relativeTo"/>, the folder the series was processed in; null keeps it as it is.
     /// </summary>
-    public static DefocusHandEstimate FromSeriesFiles(IReadOnlyList<string> seriesPaths, float3 volumeDimensionsPhysical) =>
-        FromSeriesFiles(seriesPaths, (series, movies) => DefocusHandMeasurement.Measure(series, movies, volumeDimensionsPhysical));
-
-    /// <summary><see cref="FromSeriesFiles(IReadOnlyList{string}, float3)"/> with the measurement of each loaded series and its tilt movies given.</summary>
-    public static DefocusHandEstimate FromSeriesFiles(IReadOnlyList<string> seriesPaths, Func<TiltSeries, Movie[], DefocusHandMeasurement> measure) =>
+    public static DefocusHandEstimate FromSeriesFiles(IReadOnlyList<string> seriesPaths, string relativeTo, Func<TiltSeries, Movie[], DefocusHandMeasurement> measure) =>
         Fit(seriesPaths.Select(path =>
         {
             var series = new TiltSeries(path);
+            if (!string.IsNullOrEmpty(series.DataDirectoryName) && relativeTo != null)
+                series.DataDirectoryName = Path.GetFullPath(series.DataDirectoryName, relativeTo);
             try { series.LoadMovieSizes(); }
             catch (Exception e) { return DefocusHandMeasurement.Missing("The detector size could not be read from the first tilt's average: " + e.Message); }
 

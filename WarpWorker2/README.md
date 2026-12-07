@@ -25,7 +25,7 @@ WarpWorker2/
     Service.cs             — LoadGainRef, SetHeaderlessParams, GcCollect,
                              WaitAsyncTasks (shared service commands)
     Tomo.cs                — tilt-series handlers, including LoadTomoDenoiser,
-                             TrainTomoDenoiser, EstimateDefocusHand and TomoSlabThumbnail
+                             TrainTomoDenoiser and TomoSlabThumbnail
     TomoExternal.cs        — handlers that run external tools: AreTomo, AreTomo3,
                              Etomo, MissAlignment (TomoMissAlignment)
     Reconstruction.cs, MPA.cs — averaged reconstruction and multi-particle refinement
@@ -212,12 +212,6 @@ dotnet Warp/bin/WarpWorker2.dll --device 0 --queue-dir /shared/session/tasks \
   training does, walks the training progress file, and writes the same marker
   format with `trainingSeries`, `iterations` and the architecture (`depth`,
   `progressiveDepth`, `maxWidth`).
-- `EstimateDefocusHand` loads each tilt series and its tilt movies as real estimation
-  does. Used tilts whose movie has a local defocus grid of at least 2 × 2 finite
-  nodes give samples that follow the series' geometry with a slope of 1 (−1 when the
-  series path contains `flipped`) plus small noise; tilts without one are skipped,
-  and a series whose detector size cannot be read from its first tilt's average is
-  a missing member. The estimate is the real pooled fit, in the real JSON format.
 - Micrograph previews (`MicrographCreatePreview`) use the real preview math: box binning
   to the requested size and the browser viewer's mean ± 2.5 SD contrast.
 - Saved movie XML includes motion, CTF, 1D spectrum, background/scale and fit-quality

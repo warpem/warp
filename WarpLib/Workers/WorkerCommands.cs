@@ -184,10 +184,6 @@ namespace Warp.Workers
             new(WorkerCommandNames.TrainTomoDenoiser, seriesPaths, pixelSize, modelOutput, previousModel ?? "", iterations,
                 architecture.Depth, architecture.ProgressiveDepth, architecture.MaxWidth);
 
-        public static NamedSerializableObject EstimateDefocusHand(
-            string[] seriesPaths, float3 volumeDimensionsPhysical, string outputPath) =>
-            new(WorkerCommandNames.EstimateDefocusHand, seriesPaths, volumeDimensionsPhysical, outputPath);
-
         /// <summary>
         /// Denoises the series' tomogram at the options' pixel size with the loaded denoiser (<see cref="LoadTomoDenoiser"/>),
         /// into <paramref name="outputPath"/>, or <see cref="TiltSeries.ToReconstructionDenoisedTomogramPath"/> without one.
@@ -326,7 +322,6 @@ namespace Warp.Workers
         public const string TomoMissAlignment = "TomoMissAlignment";
         public const string TomoSlabThumbnail = "TomoSlabThumbnail";
         public const string TrainTomoDenoiser = "TrainTomoDenoiser";
-        public const string EstimateDefocusHand = "EstimateDefocusHand";
         public const string TomoPeakAlign = "TomoPeakAlign";
         public const string TomoExportParticleSubtomos = "TomoExportParticleSubtomos";
         public const string TomoExportParticleSeries = "TomoExportParticleSeries";
