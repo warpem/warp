@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New Features
+
+- **Noise2Map `--output`**: names a folder for the results. Denoised maps then go into its `denoised` subfolder instead of the one in the working directory, and a `processed_items.json` listing the maps denoised so far is written there after each map, so Relay can follow a denoising job as it does WarpTools commands. A tomogram named `{tilt series}_{pixel size}Apx` is listed as `{tilt series}.tomostar`, as in the files WarpTools writes; other maps are listed by file name. Without `--output` nothing changes.
+
 ### Bug Fixes
 
 - **Denoising phase-plate data**: the denoiser's Wiener deconvolution now applies the fitted phase shift, as CTF does elsewhere. Without a phase shift the output is unchanged.

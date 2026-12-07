@@ -46,6 +46,9 @@ installation directory to your PATH for easier execution.
 
 - Denoised maps are saved in a "denoised" folder. Separate denoising of half-maps can be
   specified.
+- With `--output`, the "denoised" folder is created in the folder named there instead of
+  the working directory, and a `processed_items.json` listing the denoised maps is written
+  next to it.
 
 ## Note
 
