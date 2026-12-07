@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Warp;
@@ -44,6 +47,19 @@ namespace Noise2Map
         // Progress tracking
         private ProgressTracker progressTracker;
 
+        // Results go to --output if given, otherwise to the working directory
+        private string OutputDirectory => Path.Combine(context.WorkingDirectory, options.OutputPath ?? "");
+        private string DenoisedDirectory => Path.Combine(OutputDirectory, "denoised");
+
+        // Only written when --output is given, so that running in a WarpTools processing
+        // folder can't overwrite the processed_items.json that already lives there
+        private bool WriteProcessedItems => !string.IsNullOrEmpty(options.OutputPath);
+        private string ProcessedItemsPath => Path.Combine(OutputDirectory, "processed_items.json");
+        private readonly List<string> processedItems = new();
+
+        // Tomograms reconstructed by Warp are named {tilt series}_{pixel size}Apx
+        private static readonly Regex TomogramNamePattern = new(@"^(.+)_\d+\.\d{2}Apx$", RegexOptions.Compiled);
+
         public DenoisingPipeline(List<MapFileInfo> mapInfoList, Options options, ProcessingContext context, NoiseNet3DTorch model)
         {
             this.mapInfoList = mapInfoList;
@@ -57,7 +73,7 @@ namespace Noise2Map
         /// </summary>
         public void ProcessAll(CancellationToken cancellationToken = default)
         {
-            Directory.CreateDirectory(Path.Combine(context.WorkingDirectory, "denoised"));
+            Directory.CreateDirectory(DenoisedDirectory);
 
             Console.WriteLine($"Denoising {mapInfoList.Count} maps:\n");
             progressTracker = new ProgressTracker(mapInfoList.Count, warmupItems: 1, emaAlpha: 0.1);
@@ -235,16 +251,22 @@ namespace Noise2Map
         {
             try
             {
-                string savePath = Path.Combine(context.WorkingDirectory, "denoised",
+                string savePath = Path.Combine(DenoisedDirectory,
                                               item.MapName + (options.DenoiseSeparately ? "_1" : "") + ".mrc");
                 item.Map.WriteMRC16b(savePath, true);
                 item.Map.Dispose();
 
                 if (item.Map2 != null)
                 {
-                    string savePath2 = Path.Combine(context.WorkingDirectory, "denoised", item.MapName + "_2.mrc");
+                    string savePath2 = Path.Combine(DenoisedDirectory, item.MapName + "_2.mrc");
                     item.Map2.WriteMRC16b(savePath2, true);
                     item.Map2.Dispose();
+                }
+
+                if (WriteProcessedItems)
+                {
+                    processedItems.Add(ToProcessedItemPath(item.MapName));
+                    WriteProcessedItemsJson();
                 }
 
                 // Update progress
@@ -256,6 +278,34 @@ namespace Noise2Map
             {
                 item.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Name under which a denoised map is listed in processed_items.json. Tomograms are
+        /// listed by their tilt series, as in the files written by WarpTools; other maps by file name.
+        /// </summary>
+        public static string ToProcessedItemPath(string mapName)
+        {
+            Match match = TomogramNamePattern.Match(mapName);
+            return match.Success ? match.Groups[1].Value + ".tomostar" : mapName + ".mrc";
+        }
+
+        /// <summary>
+        /// Publishes the maps denoised so far, in the format of WarpTools' processed_items.json.
+        /// The file is replaced atomically, so a reader never sees a partial one.
+        /// </summary>
+        private void WriteProcessedItemsJson()
+        {
+            var items = processedItems.OrderBy(p => p, StringComparer.Ordinal)
+                                      .Select(p => new Dictionary<string, object>
+                                      {
+                                          ["Path"] = p,
+                                          ["ProcessingStatus"] = (int)ProcessingStatus.Processed
+                                      });
+
+            string tempPath = ProcessedItemsPath + ".tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(items, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tempPath, ProcessedItemsPath, overwrite: true);
         }
 
         private void ApplyMask(Image map)

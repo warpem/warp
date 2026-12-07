@@ -43,6 +43,9 @@ namespace Noise2Map
         [Option("save_model_name", Default = "NoiseNet3D", HelpText = "Suffix used to name the saved model file. In online mode, a timestamp will be added.")]
         public string SaveModelName { get; set; }
 
+        [Option("output", Default = "", HelpText = "Relative path to the folder for results. If set, denoised maps go into its 'denoised' subfolder instead of the one in the working directory, and a processed_items.json listing the denoised maps is written there.")]
+        public string OutputPath { get; set; }
+
         [Option("learningrate_start", Default = 0.0001, HelpText = "Initial learning rate that will be decreased exponentially to reach the final learning rate.")]
         public double LearningRateStart { get; set; }
 
