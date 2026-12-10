@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **Subtomograms of series with excluded tilts**: excluded tilts still counted in the normalization of each subtomogram and its 3D CTF, weakening the frequencies their slices cover; they now count in neither. With a dose limit, exclusion was looked up for the wrong tilts; it is now checked for the lowest-dose tilts themselves.
 - **Denoising phase-plate data**: the denoiser's Wiener deconvolution now applies the fitted phase shift, as CTF does elsewhere. Without a phase shift the output is unchanged.
 - **M frame loading**: EER gain references are now multiplied, as in preprocessing, instead of divided. Defect maps passed to M are now applied to TIFF/MRC frames, as in preprocessing. M refinements of EER data with a gain, or of other data with a defect map, will differ from earlier runs.
 - **Particles picked on denoised micrographs**: a denoised micrograph's sides are rounded to an even number of pixels, so its pixel size is close to the nominal one but not equal, and picks converted with the nominal value drifted by up to about half a pixel across the micrograph. The particle export command now takes the micrograph the picks were made on and converts them along each axis by its actual size; `MovieDenoising.DenoisedPixelSize` gives that pixel size. Calls without the micrograph behave as before.

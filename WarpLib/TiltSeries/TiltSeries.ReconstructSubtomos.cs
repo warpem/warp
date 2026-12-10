@@ -99,7 +99,7 @@ public partial class TiltSeries
         float[] TiltWeights = new float[NTilts];
         if (options.DoLimitDose)
             for (int t = 0; t < Math.Min(NTilts, options.NTilts); t++)
-                TiltWeights[IndicesSortedDose[t]] = 1 * (UseTilt[t] ? 1 : 0);
+                TiltWeights[IndicesSortedDose[t]] = UseTilt[IndicesSortedDose[t]] ? 1 : 0;
         else
             TiltWeights = UseTilt.Select(v => v ? 1f : 0f).ToArray();
 
@@ -142,6 +142,7 @@ public partial class TiltSeries
                 ProjectorsMultiplicity[threadID].Weights.Fill(0);
                 CTFsComplex[threadID].Fill(new float2(1, 0));
                 CTFs[threadID].Fill(1);
+                CTFs[threadID].Multiply(TiltWeights);
 
                 ProjectorsMultiplicity[threadID].BackProject(CTFsComplex[threadID], CTFs[threadID], !options.PrerotateParticles ? GetAngleInAllTilts(ParticlePositions) : GetParticleAngleInAllTilts(ParticlePositions, ParticleAngles), MagnificationCorrection);
                 ProjectorsMultiplicity[threadID].Weights.Min(1);
@@ -157,8 +158,9 @@ public partial class TiltSeries
                 GetCTFsForOneParticle(options, ParticlePositions, CTFCoords, null, false, false, false, CTFsUnweighted[threadID]);
                 Timing.Finish("CreateRawCTF");
 
-                if (options.DoLimitDose)
-                    CTFs[threadID].Multiply(TiltWeights);
+                // Tilts excluded by UseTilt or the dose limit count in neither the data nor its normalization.
+                CTFs[threadID].Multiply(TiltWeights);
+                CTFsUnweighted[threadID].Multiply(TiltWeights);
 
                 // Subtomo is (Image * CTFweighted) / abs(CTFunweighted)
                 // 3D CTF is (CTFweighted * CTFweighted) / abs(CTFweighted)
