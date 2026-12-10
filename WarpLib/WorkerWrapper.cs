@@ -463,13 +463,6 @@ namespace Warp
                                                     options));
         }
 
-        public void TomoAlignLocallyWithoutReferences(string path, ProcessingOptionsTomoFullReconstruction options)
-        {
-            SendCommand(new NamedSerializableObject("TomoAlignLocallyWithoutReferences",
-                                                    path,
-                                                    options));
-        }
-
         public void TomoReconstruct(string path, ProcessingOptionsTomoFullReconstruction options)
         {
             SendCommand(new NamedSerializableObject("TomoReconstruct",

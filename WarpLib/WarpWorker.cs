@@ -593,17 +593,6 @@ namespace Warp
 
                     Console.WriteLine($"Processed CTF for {Path}");
                 }
-                else if (Command.Name == "TomoAlignLocallyWithoutReferences")
-                {
-                    string Path = (string)Command.Content[0];
-                    ProcessingOptionsTomoFullReconstruction Options = (ProcessingOptionsTomoFullReconstruction)Command.Content[1];
-
-                    TiltSeries T = new TiltSeries(Path);
-                    T.AlignLocallyWithoutReferences(Options);
-                    T.SaveMeta();
-
-                    Console.WriteLine($"Aligned tilts for {Path}");
-                }
                 else if (Command.Name == "TomoReconstruct")
                 {
                     string Path = (string)Command.Content[0];
