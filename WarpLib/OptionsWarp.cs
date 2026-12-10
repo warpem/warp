@@ -577,8 +577,6 @@ namespace Warp
 
                 Invert = Tasks.InputInvert,
                 Normalize = Tasks.InputNormalize,
-                SubVolumeSize = 64,
-                SubVolumePadding = 2,
 
                 PrepareDenoising = Tasks.TomoFullReconstructPrepareDenoising,
                 PrepareDenoisingFrames = Tasks.TomoFullReconstructDenoisingFrames,

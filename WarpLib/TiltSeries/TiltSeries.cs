@@ -75,10 +75,6 @@ namespace Warp
         public static string ToReconstructionDenoisedTomogramPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDenoisedDirName, ToTomogramWithPixelSize(name, pixelSize) + ".mrc");
         public static string ToReconstructionDenoisedSlabThumbnailPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionDenoisedDirName, ToTomogramWithPixelSize(name, pixelSize) + "_slab.png");
 
-        public static readonly string ReconstructionCTFDirName = IOPath.Combine(ReconstructionDirName, "ctf");
-        public string ReconstructionCTFDir => IOPath.Combine(ProcessingDirectoryName, ReconstructionCTFDirName);
-        public static string ToReconstructionCTFPath(string name, decimal pixelSize) => IOPath.Combine(ReconstructionCTFDirName, ToTomogramWithPixelSize(name, pixelSize) + ".mrc");
-
         public static readonly string SubtomoDirName = "subtomo"; 
         public static string ToSubtomoDirPath(string name) => IOPath.Combine(SubtomoDirName, Helper.PathToName(name));
         public string SubtomoDir => IOPath.Combine(ProcessingDirectoryName, SubtomoDirName, RootName);

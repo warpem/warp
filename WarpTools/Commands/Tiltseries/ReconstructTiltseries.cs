@@ -53,11 +53,12 @@ namespace WarpTools.Commands
         [Option("dont_overwrite", HelpText = "Don't overwrite existing tomograms in output directory")]
         public bool NoOverwrite { get; set; }
 
-        [Option("subvolume_size", Default = 64, HelpText = "Reconstruction is performed locally using sub-volumes of this size in pixel")]
-        public int SubVolumeSize { get; set; }
+        // Accepted so existing scripts keep working; the weighted backprojection reconstructs the whole volume at once.
+        [Option("subvolume_size", Hidden = true)]
+        public int? SubVolumeSize { get; set; }
 
-        [Option("subvolume_padding", Default = 3, HelpText = "Padding factor for the reconstruction sub-volumes (helps with aliasing effects at sub-volume borders)")]
-        public int SubVolumePadding { get; set; }
+        [Option("subvolume_padding", Hidden = true)]
+        public int? SubVolumePadding { get; set; }
     }
 
     class ReconstructTiltseries : BaseCommand
@@ -89,11 +90,8 @@ namespace WarpTools.Commands
             if (CLI.DeconvHighpass < 10)
                 throw new Exception("--deconv_highpass can't be lower than 10");
 
-            if (CLI.SubVolumePadding < 1)
-                throw new Exception("--subvolume_padding can't be lower than 1");
-
-            if (CLI.SubVolumeSize < 16)
-                throw new Exception("--subvolume_size can't be lower than 16");
+            if (CLI.SubVolumeSize != null || CLI.SubVolumePadding != null)
+                Console.WriteLine("--subvolume_size and --subvolume_padding have no effect: tomograms are reconstructed whole by weighted backprojection");
 
             #endregion
 
@@ -116,9 +114,6 @@ namespace WarpTools.Commands
             Options.Tasks.TomoFullReconstructOnlyFullVoxels = CLI.KeepFullVoxels;
 
             var OptionsReconstruction = Options.GetProcessingTomoFullReconstruction();
-
-            OptionsReconstruction.SubVolumeSize = CLI.SubVolumeSize;
-            OptionsReconstruction.SubVolumePadding = CLI.SubVolumePadding;
 
             OptionsReconstruction.OverwriteFiles = !CLI.NoOverwrite;
 

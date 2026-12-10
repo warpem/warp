@@ -1,27 +1,6 @@
 #include "Functions.h"
 
 namespace {
-__device__ float CtfAt(const float* c,int n,int x,int y) {
-    if(x<0){x=-x;y=-y;}if(x>n/2)return 0;
-    return c[((y%n+n)%n)*(n/2+1)+x];
-}
-__global__ void Transfer(const float* c,float* o,int n,int tilts,const float* r,const float* noise) {
-    size_t count=size_t(n)*(n/2+1)*n, slice=size_t(n)*(n/2+1);
-    for(size_t i=blockIdx.x*size_t(blockDim.x)+threadIdx.x;i<count;i+=gridDim.x*size_t(blockDim.x)) {
-        int x=i%(n/2+1),y=(i/(n/2+1))%n,z=i/(size_t(n)*(n/2+1));
-        if(y>n/2)y-=n;if(z>n/2)z-=n;float sum=0;
-        for(int t=0;t<tilts;t++) {
-            const float* a=r+t*9;
-            float u=a[0]*x+a[3]*y+a[6]*z,v=a[1]*x+a[4]*y+a[7]*z,w=a[2]*x+a[5]*y+a[8]*z;
-            float hat=fmaxf(0,1-fabsf(w));if(hat==0)continue;
-            int ix=floorf(u),iy=floorf(v);float fx=u-ix,fy=v-iy;const float* ct=c+t*slice;
-            float h=(1-fy)*((1-fx)*CtfAt(ct,n,ix,iy)+fx*CtfAt(ct,n,ix+1,iy))+
-                fy*((1-fx)*CtfAt(ct,n,ix,iy+1)+fx*CtfAt(ct,n,ix+1,iy+1));
-            sum+=hat*h*h*noise[t];
-        }
-        o[i]=(x==0 && y==0 && z==0) ? 0 : sum;
-    }
-}
 // One block per patch. Subtract the observed mean before zero-padding so a
 // detector boundary never introduces a sharp constant-background edge.
 __global__ void ExtractCentered(const float* input, int2 dims, const int3* origins, int box, float* output, int* invalid)
@@ -112,31 +91,6 @@ __global__ void Resample(const float* a,int3 d,float* o,int n) {
         o[i]=v;
     }
 }
-__global__ void Backproject(const float* image,int2 im,float* volume,int3 d,
-                            const float3* geom,int3 grid,float spacing,float df,float step) {
-    size_t n=size_t(d.x)*d.y*d.z;
-    for(size_t i=blockIdx.x*size_t(blockDim.x)+threadIdx.x;i<n;i+=gridDim.x*size_t(blockDim.x)) {
-        int x=i%d.x,y=(i/d.x)%d.y,z=i/(size_t(d.x)*d.y);
-        float fx=x/spacing,fy=y/spacing,fz=z/spacing;
-        int ix=min(int(fx),grid.x-2),iy=min(int(fy),grid.y-2),iz=min(int(fz),grid.z-2);
-        fx-=ix;fy-=iy;fz-=iz;float3 pos=make_float3(0,0,0);
-        for(int k=0;k<2;++k)for(int j=0;j<2;++j)for(int h=0;h<2;++h) {
-            float w=(h?fx:1-fx)*(j?fy:1-fy)*(k?fz:1-fz);
-            float3 g=geom[(size_t(iz+k)*grid.y+iy+j)*grid.x+ix+h];
-            pos.x+=w*g.x;pos.y+=w*g.y;pos.z+=w*g.z;
-        }
-        float w=fmaxf(0,1-fabsf(pos.z-df)/step);if(w==0)continue;
-        if(pos.x<0||pos.y<0||pos.x>=im.x-1||pos.y>=im.y-1)continue;
-        int u=int(pos.x),v=int(pos.y);float a=pos.x-u,b=pos.y-v;
-        volume[i]+=w*((1-b)*((1-a)*image[v*im.x+u]+a*image[v*im.x+u+1])+
-                       b*((1-a)*image[(v+1)*im.x+u]+a*image[(v+1)*im.x+u+1]));
-    }
-}
-}
-extern "C" __declspec(dllexport) void MatchTransfer(const float* c,float* o,int n,int tilts,const float* rotations,const float* noise) {
-    float *r,*w;cudaMalloc(&r,tilts*9*sizeof(float));cudaMalloc(&w,tilts*sizeof(float));
-    cudaMemcpy(r,rotations,tilts*9*sizeof(float),cudaMemcpyHostToDevice);cudaMemcpy(w,noise,tilts*sizeof(float),cudaMemcpyHostToDevice);
-    Transfer<<<512,128>>>(c,o,n,tilts,r,w);cudaFree(r);cudaFree(w);
 }
 extern "C" __declspec(dllexport) void MatchHybridWeights(float* w,int box,int particles,int tilts,
     const float* rotations,const float* noise,float pixel,float diameter) {
@@ -151,11 +105,6 @@ extern "C" __declspec(dllexport) void MatchAutocorrelationWindow(float* a,int3 d
 extern "C" __declspec(dllexport) void MatchSpectrumResample(const float* a,int3 d,float* o,int n) {
     Resample<<<512,128>>>(a,d,o,n);
 }
-extern "C" __declspec(dllexport) void MatchBackproject(const float* image,int2 im,float* volume,int3 d,
-    const float3* geom,int3 grid,float spacing,float df,float step) {
-    Backproject<<<512,128>>>(image,im,volume,d,geom,grid,spacing,df,step);
-}
-
 extern "C" __declspec(dllexport) void MatchAccumulatePower(const float2* spectra, float* power, int elements, int count, float scale)
 {
     AccumulatePower<<<(elements+255)/256,256>>>(spectra,power,elements,count,scale);

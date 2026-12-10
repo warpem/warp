@@ -26,8 +26,11 @@ to replace them, please delete the volumes manually from the *reconstruction* su
 - **Invert contrast**: Multiply the input data by -1 to invert the contrast. Following
   standard conventions, black particles from cryo data will become white if this is
   enabled.
-- **Normalize input images**: The scaled tilt images will be normalized to mean = 0,
-  standard deviation = 1 prior to reconstruction.
+- **Normalize input images**: Each scaled tilt image is converted to contrast, I/Ī − 1,
+  prior to reconstruction, and one factor per tilt series brings the RMS standard
+  deviation of its tilts to 1. The averages must be proportional to electron counts,
+  without an offset or high-pass. See [Tomogram
+  Reconstruction](../warptools/tomogram_reconstruction.md) for the reconstruction itself.
 - **Also produce deconvolved version**: In addition to the normal reconstruction, a
   deconvolved version will be made and stored in the *reconstruction/deconv* subfolder.
   The visual effect is [depicted here](https://github.com/dtegunov/tom_deconv). Please

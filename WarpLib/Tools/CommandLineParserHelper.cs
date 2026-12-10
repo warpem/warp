@@ -188,7 +188,7 @@ namespace Warp.Tools
 
             #region Find options and group them
 
-            var AllOptions = result.TypeInfo.Current.GetProperties().Where(p => p.GetCustomAttribute<OptionAttribute>() != null);
+            var AllOptions = result.TypeInfo.Current.GetProperties().Where(p => p.GetCustomAttribute<OptionAttribute>() is { Hidden: false });
             var AllOptionAttributes = AllOptions.ToDictionary(p => p, p => p.GetCustomAttribute<OptionAttribute>());
             var AllOptionNames = AllOptionAttributes.ToDictionary(p => p.Key, p => string.IsNullOrEmpty(p.Value.ShortName) ? $"--{p.Value.LongName}" : $"-{p.Value.ShortName}, --{p.Value.LongName}");
 

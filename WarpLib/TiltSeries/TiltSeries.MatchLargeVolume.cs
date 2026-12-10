@@ -187,6 +187,8 @@ public partial class TiltSeries
                 }
                 else
                 {
+                    // Pose refinement weighs residuals by this level; the reconstruction does not use it.
+                    PrepareMatchDetectorNoise(options);
                     TomoRec = ReconstructMatchVolume(options, DimsVolumeScaled, progressCallback);
                     TomoRec = TomoRec.AsPadded(DimsVolumePadded).AndDisposeParent();
                     TomoRec.PixelSize = (float)options.BinnedPixelSizeMean;
@@ -240,19 +242,8 @@ public partial class TiltSeries
 
                 #region Make CTF
 
-                Image TemplateCTF = new(DimsVolumeCube, true);
+                Image TemplateCTF = GetMatchTransfer(options, DimsVolumeCube.X, DimsVolumeScaled.Z);
                 {
-                    using Image coords = CTF.GetCTFCoords(DimsVolumeCube.X, DimsVolumeCube.X);
-                    using Image ctfs = GetCTFsForOneParticle(options, VolumeDimensionsPhysical * .5f, coords, null, true, false, false);
-                    float[] rotations = new float[NTilts*9];
-                    float[] invNoise = new float[NTilts];
-                    float pixel = (float)options.BinnedPixelSizeMean;
-                    for (int t=0;t<NTilts;t++)
-                    {
-                        PackMatchMatrix(GetTemplateMatchGeometry(VolumeDimensionsPhysical*.5f,t).Rotation,rotations,t*9);
-                        invNoise[t] = UseTilt[t] ? (float)(1/(matchDetectorVariance[t]*Math.Pow((double)options.PixelSizeMean/pixel,2))) : 0;
-                    }
-                    GPU.MatchTransfer(ctfs.GetDevice(Intent.Read),TemplateCTF.GetDevice(Intent.Write),DimsVolumeCube.X,NTilts,rotations,invNoise);
                     using Image rootPower = new(DimsVolumeCube,true);
                     GPU.MatchSpectrumResample(BackgroundRootPower.GetDevice(Intent.Read),DimsVolumePadded,rootPower.GetDevice(Intent.Write),DimsVolumeCube.X);
                     TemplateCTF.Divide(rootPower);

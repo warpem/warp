@@ -44,6 +44,7 @@ nav:
         - Custom Tilt Series Alignment: reference/warptools/custom_tilt_series_alignments.md
         - Advanced Data Flow: reference/warptools/advanced_data_flow.md
         - Processing Tilt Series Stacks: reference/warptools/processing_tilt_series_stacks.md
+        - Tomogram Reconstruction: reference/warptools/tomogram_reconstruction.md
         - Tomogram Denoising: reference/warptools/tomogram_denoising.md
         - Tomogram Particle File Reference: reference/warptools/tomogram_particle_files.md
         - Template Matching Refinement: reference/warptools/template_matching_refinement.md

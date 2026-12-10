@@ -251,6 +251,7 @@
     <CudaCompile Include="src/EERRender.cu" />
     <CudaCompile Include="src/TemplateMatchRefineBatch.cu" />
     <CudaCompile Include="src/TemplateMatchPreparation.cu" />
+    <CudaCompile Include="src/WeightedBackprojection.cu" />
     <CudaCompile Include="src/Raycast.cu" />
     <CudaCompile Include="src\DFT.cu" />
     <CudaCompile Include="src\Helical.cu" />

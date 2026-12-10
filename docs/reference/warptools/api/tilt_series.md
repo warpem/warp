@@ -634,13 +634,6 @@ Showing all available options for command ts_reconstruct:
 
 --dont_overwrite          Don't overwrite existing tomograms in output directory
 
---subvolume_size          Default: 64. Reconstruction is performed locally using
-                           sub-volumes of this size in pixel
-
---subvolume_padding       Default: 3. Padding factor for the reconstruction sub-
-                          volumes (helps with aliasing effects at sub-volume bor
-                          ders)
-
 
 -------------------------------Work distribution--------------------------------
 

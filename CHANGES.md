@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking Changes
+
+- **One reconstruction for tomograms and template matching** ([#516](https://github.com/warpem/warp/issues/516)): `ts_reconstruct`, *Reconstruct Full Tomograms* in Warp and `ts_template_match` reconstruct the whole tomogram by weighted backprojection in real space, replacing the blockwise Fourier-space reconstruction and template matching's own backprojection. Banding in template-matching scores is about a third of what it was on test data. Each voxel is phase-flipped by the CTF at its own defocus. Voxel values are densities: at the frequencies where all tilts overlap, the tomogram's sum along z equals the projections. Their standard deviation therefore scales with 1/thickness in voxels; at 10 Å/px and 272 voxels, it is 1.33× that of earlier `ts_reconstruct` output with default settings. `--subvolume_size` and `--subvolume_padding` have no effect. Half-tomograms are no longer accompanied by a 3D CTF volume in *reconstruction/ctf*. See [Tomogram Reconstruction](docs/reference/warptools/tomogram_reconstruction.md).
+- **Tilt normalization for reconstruction**: each tilt is converted to contrast, I/Ī − 1, so all tilts share one signal scale, and one factor per tilt series brings the RMS standard deviation of its tilts to 1. Averages must be proportional to electron counts; reconstruction stops with an error naming the tilt otherwise.
+
 ### Bug Fixes
 
 - **Subtomograms of series with excluded tilts**: excluded tilts still counted in the normalization of each subtomogram and its 3D CTF, weakening the frequencies their slices cover; they now count in neither. With a dose limit, exclusion was looked up for the wrong tilts; it is now checked for the lowest-dose tilts themselves.
@@ -27,6 +32,7 @@
 
 - `TaskQueue.MarkDone` and `MarkFailed` return a `Settlement`: `Recorded`, `CopyLeft` (published, but the running copy could not be removed; `ReturnLeftovers` removes it later) or `Revoked` (the claim was gone and nothing was published). They no longer throw when only removing the running copy fails. `TaskQueue.StillClaimed` and `WorkerFolderPresent` let a worker check its claim. `TaskQueue.ClaimOne` takes an optional `createWorkerFolder` (default true); a worker passes false, so a claim never makes its folder again.
 - `MovieExportParticlesFromStar` takes an optional trailing `coordinateMicrographPath`; workers that predate it ignore it.
+- `ProcessingOptionsTomoFullReconstruction.SubVolumeSize` and `SubVolumePadding`, and `TiltSeries.ReconstructionCTFDirName`, `ReconstructionCTFDir` and `ToReconstructionCTFPath` are removed. The native `WbpDensityWeights`, `WbpFilterStack`, `WbpBackprojectStacks` and `WbpSliceTransfer` replace `MatchTransfer` and `MatchBackproject`.
 - `CTF.GetCTFCoords(int2, int2)`, `GetCTFCoordsParallel`, `GetCTFCoordsFull` and `GetCTFCoordsFullCentered` take the frequency angle, which orients astigmatism and anisotropic pixel sizes, from the physical frequency direction in non-square images instead of from the ratio of frequency indices.
 - `TiltSeries.AlignLocallyWithoutReferences` and `AlignToMaxL2`, the `TomoAlignLocallyWithoutReferences` worker command with `WorkerWrapper.TomoAlignLocallyWithoutReferences`, and `MathHelper.FitScaleLeastSq` are removed.
 

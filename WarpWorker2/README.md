@@ -242,8 +242,7 @@ fail when a tilt average is missing.
   ZMin–ZMax), astigmatism, phase, 1D spectra, fit quality and backgrounds into the
   series XML, and a window × window/2 × N power-spectrum stack.
 - `TomoReconstruct` writes the tomogram, the deconvolved one with `DoDeconv`, the
-  odd/even halves with `PrepareDenoising`, and the mid-Z PNG. It skips the 3D CTF
-  volume the real reconstruction writes, which nothing reads.
+  odd/even halves with `PrepareDenoising`, and the mid-Z PNG.
 - `TomoSlabThumbnail` draws the named tomogram's slab with the real rendering
   (`TomogramSlab`).
 - `TomoDenoise` needs a model loaded by `LoadTomoDenoiser` and writes a 3 × 3

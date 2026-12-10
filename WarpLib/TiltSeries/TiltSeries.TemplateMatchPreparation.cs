@@ -59,67 +59,42 @@ public partial class TiltSeries
         finally { options.BinTimes = bin; }
     }
 
-    // Defocus-binned real-space backprojection. The position grid uses Warp's complete local geometry;
-    // interpolation avoids evaluating specimen/deformation splines at every voxel for every defocus bin.
     private Image ReconstructMatchVolume(ProcessingOptionsTomoFullMatch options, int3 dims, Func<float, string, bool> progress)
     {
-        PrepareMatchDetectorNoise(options);
         LoadMovieData(options, out _, out Image[] tilts, false, out _, out _);
         LoadMovieMasks(options, out Image[] masks);
-        float pixel = (float)options.BinnedPixelSizeMean;
-        Image volume = new(dims);
-        volume.Fill(0);
-        const int spacing = 16;
-        int3 grid = (dims + spacing - 1) / spacing + 1;
-        using Image geometry = new(new int3(grid.X * 3, grid.Y, grid.Z));
-        float3[] positions = new float3[grid.Elements()];
-        for (int z = 0; z < grid.Z; z++) for (int y = 0; y < grid.Y; y++) for (int x = 0; x < grid.X; x++)
-                    positions[(z * grid.Y + y) * grid.X + x] = new float3(x, y, z) * (spacing * pixel);
-        try
-        {
-            for (int t = 0; t < NTilts; t++)
-            {
-                if (!UseTilt[t]) continue;
-                MatchProgress(progress, (float)t / NTilts, $"Matched-filter reconstruction: tilt {t + 1}/{NTilts}");
-                // Borrowed movie cache: edits are refreshed by the next LoadMovieData call.
-                EraseDirt(tilts[t], masks[t]);
-                if (!options.DontInvert) tilts[t].Multiply(-1);
-                tilts[t].SubtractMeanGrid(new int2(1));
-                using Image ft = tilts[t].AsFFT();
-                int2 im = new(tilts[t].Dims);
-                using Image coords = CTF.GetCTFCoords(im, im);
-                using Image transfer = new(new int3(im), true);
-                using Image filtered = new(new int3(im), true, true);
-                float3[] projected = GetPositionsInOneTilt(positions, t);
-                float[][] g = geometry.GetHost(Intent.Write);
-                for (int i = 0; i < projected.Length; i++)
-                {
-                    int z = i / (grid.X * grid.Y), j = 3 * (i % (grid.X * grid.Y));
-                    g[z][j] = projected[i].X / pixel; g[z][j + 1] = projected[i].Y / pixel; g[z][j + 2] = projected[i].Z;
-                }
-                // <=200 A spacing, with linear interpolation in defocus between filtered images.
-                const float step = .02f; // micrometers
-                int lo = (int)Math.Floor(projected.Min(p => p.Z) / step), hi = (int)Math.Ceiling(projected.Max(p => p.Z) / step);
-                for (int k = lo; k <= hi; k++)
-                {
-                    CTF parameters = GetCTFParamsForOneTilt(pixel, [k * step], [VolumeDimensionsPhysical / 2], t, weighted: true)[0];
-                    parameters.Scale /= (decimal)(matchDetectorVariance[t] * Math.Pow((double)options.PixelSizeMean / pixel, 2));
-                    GPU.CreateCTF(transfer.GetDevice(Intent.Write), coords.GetDevice(Intent.Read), IntPtr.Zero,
-                        (uint)transfer.ElementsReal, [parameters.ToStruct()], false, 1);
-                    GPU.CopyDeviceToDevice(ft.GetDevice(Intent.Read), filtered.GetDevice(Intent.Write), ft.ElementsReal);
-                    filtered.Multiply(transfer);
-                    using Image image = filtered.AsIFFT(normalize: true, preserveSelf: true);
-                    GPU.MatchBackproject(image.GetDevice(Intent.Read), im, volume.GetDevice(Intent.ReadWrite), dims,
-                        geometry.GetDevice(Intent.Read), grid, spacing, k * step, step);
-                }
-                tilts[t].FreeDevice(); masks[t]?.FreeDevice();
-            }
-            return volume;
-        }
-        catch { volume.Dispose(); throw; }
+        PrepareTiltSeriesForReconstruction(new[] { tilts }, new[] { 0 }, masks, true, !options.DontInvert, GetWbpHighpass(dims));
+        return ReconstructWeightedBackprojection(options, tilts, UseTilt, dims, progress);
     }
 
-    // Blackman–Tukey PSD: taper the autocorrelation, retaining directional multiplicity and clutter power.
+    // The template's 3D transfer through the weighted backprojection at the volume center: each slice carries its dose-
+    // and tilt-weighted |CTF| and its density weight, with the slab footprint of the reconstructed volume.
+    private Image GetMatchTransfer(ProcessingOptionsTomoFullMatch options, int size, int thickness)
+    {
+        float3 center = VolumeDimensionsPhysical * .5f;
+        float[] rotations = GetWbpRotations(center);
+        float[] used = Helper.ArrayOfFunction(t => UseTilt[t] ? 1f : 0f, NTilts);
+
+        using Image coords = CTF.GetCTFCoords(size, size);
+        using Image slices = GetCTFsForOneParticle(options, center, coords, null, true, false, false);
+        slices.Abs();
+        using (Image weights = new(IntPtr.Zero, new int3(size, size, NTilts), true))
+        {
+            CheckWbpStatus(GPU.WbpDensityWeights(weights.GetDevice(Intent.Write), new int2(size), NTilts, rotations, used, thickness), "density weights");
+            slices.Multiply(weights);
+        }
+        slices.Multiply(used);
+
+        Image transfer = new(IntPtr.Zero, new int3(size), true);
+        try
+        {
+            CheckWbpStatus(GPU.WbpSliceTransfer(slices.GetDevice(Intent.Read), transfer.GetDevice(Intent.Write), size, NTilts, rotations, thickness), "template transfer");
+            return transfer;
+        }
+        catch { transfer.Dispose(); throw; }
+    }
+
+    // Blackman–Tukey PSD: taper the autocorrelation, retaining the missing wedge, tilt-overlap noise anisotropy and clutter power.
     private static Image WhitenMatchVolume(ref Image volume, float pixel)
     {
         using Image ft = volume.AsFFT(true);

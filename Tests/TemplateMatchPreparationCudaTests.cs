@@ -128,43 +128,6 @@ public class TemplateMatchPreparationCudaTests
         }
     }
     [TemplateMatchCudaFact]
-    public void TransferSumsSquaredCtfAndIndependentNoiseOnTheSlice()
-    {
-        lock (GPU.Sync)
-        {
-            GPU.SetDevice(0);
-            using Image ctfs = new(new int3(8, 8, 2), true); ctfs.Fill(2);
-            using Image transfer = new(new int3(8), true);
-            GPU.MatchTransfer(ctfs.GetDevice(Intent.Read), transfer.GetDevice(Intent.Write), 8, 2,
-                Identity.Concat(Identity).ToArray(), new[] { .25f, .5f });
-            var data = transfer.GetHost(Intent.Read);
-            Assert.Equal(0, data[0][0]);
-            foreach (float v in data[0].Skip(1)) Assert.InRange(v, 2.99999f, 3.00001f);
-            foreach (var slice in data.Skip(1)) Assert.All(slice, v => Assert.Equal(0, v));
-        }
-    }
-    [TemplateMatchCudaFact]
-    public void DefocusBinInterpolationPreservesAnAffineImageAndVoxelOrigin()
-    {
-        lock (GPU.Sync)
-        {
-            GPU.SetDevice(0);
-            using Image image = new(new int3(8, 8, 1));
-            float[] d = image.GetHost(Intent.Write)[0];
-            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) d[y * 8 + x] = 2 * x + 3 * y;
-            using Image volume = new(new int3(4)); volume.Fill(0);
-            using Image geometry = new(new int3(6, 2, 2));
-            var g = geometry.GetHost(Intent.Write);
-            for (int z = 0; z < 2; z++) for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++)
-                    { int i = (y * 2 + x) * 3; g[z][i] = 1.25f + 4 * x; g[z][i + 1] = 1.5f + 4 * y; g[z][i + 2] = .8f * z; }
-            for (int bin = 0; bin < 2; bin++) GPU.MatchBackproject(image.GetDevice(Intent.Read), new int2(8),
-                volume.GetDevice(Intent.ReadWrite), new int3(4), geometry.GetDevice(Intent.Read), new int3(2), 4, bin, 1);
-            var output = volume.GetHost(Intent.Read);
-            for (int z = 0; z < 4; z++) for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
-                        Assert.InRange(output[z][y * 4 + x], 7 + 2 * x + 3 * y - 1e-4f, 7 + 2 * x + 3 * y + 1e-4f);
-        }
-    }
-    [TemplateMatchCudaFact]
     public void SpectrumResamplingPreservesHermitianSymmetryAndConstants()
     {
         lock (GPU.Sync)
