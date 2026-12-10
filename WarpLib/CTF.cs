@@ -1078,6 +1078,21 @@ namespace Warp
             return CTFCoords;
         }
 
+        // Frequency magnitude (cycles/px) and direction at frequency indices (xx, yy) of an image with originalSize pixels.
+        // The direction is that of the physical frequency; index ratios differ from it in non-square images.
+        private static float2 GetCTFCoord(int xx, int yy, int2 originalSize, float pixelSize, float pixelSizeDelta, float pixelSizeAngle)
+        {
+            float xs = xx / (float)originalSize.X;
+            float ys = yy / (float)originalSize.Y;
+            float r = (float)Math.Sqrt(xs * xs + ys * ys);
+            float angle = (float)Math.Atan2(ys, xs);
+
+            if (pixelSize != 1 || pixelSizeDelta != 0)
+                r /= pixelSize + pixelSizeDelta * (float)Math.Cos(2.0 * (angle - pixelSizeAngle));
+
+            return new float2(r, angle);
+        }
+
         public static Image GetCTFCoords(int2 size, int2 originalSize, float pixelSize = 1, float pixelSizeDelta = 0, float pixelSizeAngle = 0)
         {
             Image CTFCoords;
@@ -1089,15 +1104,7 @@ namespace Warp
                         int xx = x;
                         int yy = y < size.Y / 2 + 1 ? y : y - size.Y;
 
-                        float xs = xx / (float)originalSize.X;
-                        float ys = yy / (float)originalSize.Y;
-                        float r = (float)Math.Sqrt(xs * xs + ys * ys);
-                        float angle = (float)Math.Atan2(yy, xx);
-
-                        if (pixelSize != 1 || pixelSizeDelta != 0)
-                            r /= pixelSize + pixelSizeDelta * (float)Math.Cos(2.0 * (angle - pixelSizeAngle));
-
-                        CTFCoordsData[y * (size.X / 2 + 1) + x] = new float2(r, angle);
+                        CTFCoordsData[y * (size.X / 2 + 1) + x] = GetCTFCoord(xx, yy, originalSize, pixelSize, pixelSizeDelta, pixelSizeAngle);
                     }
 
                 CTFCoords = new Image(CTFCoordsData, new int3(size.X, size.Y, 1), true);
@@ -1118,15 +1125,7 @@ namespace Warp
                         int xx = x;
                         int yy = y < size.Y / 2 + 1 ? y : y - size.Y;
 
-                        float xs = xx / (float)originalSize.X;
-                        float ys = yy / (float)originalSize.Y;
-                        float r = (float)Math.Sqrt(xs * xs + ys * ys);
-                        float angle = (float)Math.Atan2(yy, xx);
-
-                        if (pixelSize != 1 || pixelSizeDelta != 0)
-                            r /= pixelSize + pixelSizeDelta * (float)Math.Cos(2.0 * (angle - pixelSizeAngle));
-
-                        CTFCoordsData[y * (size.X / 2 + 1) + x] = new float2(r, angle);
+                        CTFCoordsData[y * (size.X / 2 + 1) + x] = GetCTFCoord(xx, yy, originalSize, pixelSize, pixelSizeDelta, pixelSizeAngle);
                     }
                 }, null);
 
@@ -1147,15 +1146,7 @@ namespace Warp
                         int xx = x < size.X / 2 + 1 ? x : x - size.X;
                         int yy = y < size.Y / 2 + 1 ? y : y - size.Y;
 
-                        float xs = xx / (float)originalSize.X;
-                        float ys = yy / (float)originalSize.Y;
-                        float r = (float)Math.Sqrt(xs * xs + ys * ys);
-                        float angle = (float)Math.Atan2(yy, xx);
-
-                        if (pixelSize != 1 || pixelSizeDelta != 0)
-                            r /= pixelSize + pixelSizeDelta * (float)Math.Cos(2.0 * (angle - pixelSizeAngle));
-
-                        CTFCoordsData[y * size.X + x] = new float2(r, angle);
+                        CTFCoordsData[y * size.X + x] = GetCTFCoord(xx, yy, originalSize, pixelSize, pixelSizeDelta, pixelSizeAngle);
                     }
 
                 CTFCoords = new Image(CTFCoordsData, new int3(size.X, size.Y, 1));
@@ -1175,15 +1166,7 @@ namespace Warp
                         int xx = x - size.X / 2;
                         int yy = y - size.Y / 2;
 
-                        float xs = xx / (float)originalSize.X;
-                        float ys = yy / (float)originalSize.Y;
-                        float r = (float)Math.Sqrt(xs * xs + ys * ys);
-                        float angle = (float)Math.Atan2(yy, xx);
-
-                        if (pixelSize != 1 || pixelSizeDelta != 0)
-                            r /= pixelSize + pixelSizeDelta * (float)Math.Cos(2.0 * (angle - pixelSizeAngle));
-
-                        CTFCoordsData[y * size.X + x] = new float2(r, angle);
+                        CTFCoordsData[y * size.X + x] = GetCTFCoord(xx, yy, originalSize, pixelSize, pixelSizeDelta, pixelSizeAngle);
                     }
 
                 CTFCoords = new Image(CTFCoordsData, new int3(size.X, size.Y, 1));

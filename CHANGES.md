@@ -26,6 +26,7 @@
 
 - `TaskQueue.MarkDone` and `MarkFailed` return a `Settlement`: `Recorded`, `CopyLeft` (published, but the running copy could not be removed; `ReturnLeftovers` removes it later) or `Revoked` (the claim was gone and nothing was published). They no longer throw when only removing the running copy fails. `TaskQueue.StillClaimed` and `WorkerFolderPresent` let a worker check its claim. `TaskQueue.ClaimOne` takes an optional `createWorkerFolder` (default true); a worker passes false, so a claim never makes its folder again.
 - `MovieExportParticlesFromStar` takes an optional trailing `coordinateMicrographPath`; workers that predate it ignore it.
+- `CTF.GetCTFCoords(int2, int2)`, `GetCTFCoordsParallel`, `GetCTFCoordsFull` and `GetCTFCoordsFullCentered` take the frequency angle, which orients astigmatism and anisotropic pixel sizes, from the physical frequency direction in non-square images instead of from the ratio of frequency indices.
 
 ## v2.0.0dev41
 
