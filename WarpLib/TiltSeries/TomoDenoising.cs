@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Warp.Headers;
@@ -43,7 +44,10 @@ namespace Warp
         public const int WarmupIterations = 100;
 
         const int MaxLoadedTomograms = 10;
+        const int MinLoadedTomograms = 2;
         const int PreloadedTomograms = 2;
+        /// <summary>The share of the GPU's free memory, when training starts, that the loaded and preloaded half-tomograms take.</summary>
+        const double TomogramGpuShare = 0.5;
         const int PreparationThreads = 3;
         const int QueuedBatches = 6;
         const int Seed = 123;
@@ -137,11 +141,13 @@ namespace Warp
             GPU.SetDevice(device);
             using var model = architecture.Create(window, new[] { device }, BatchSize);
             if (start != null) model.Load(start);
+            long pairBytes = pairs.Max(p => MapHeader.ReadFromFile(p.Odd).Dimensions.Elements()) * 2 * sizeof(float);
+            int loaded = LoadedTomograms(pairBytes, GPU.GetFreeMemory(device) * (1L << 20));
             Console.WriteLine($"Tomogram denoiser training on {pairs.Length} series for {iterations} iterations, {architecture}, " +
-                              (start == null ? "from scratch" : $"from {start}"));
+                              (start == null ? "from scratch" : $"from {start}") + $", {loaded} tomograms of {pairBytes / 1e9:F1} GB loaded at once");
 
             var halves = new List<HalfPair>(Array.ConvertAll(pairs, p => new HalfPair(p.Odd, p.Even)));
-            using var pool = new RotatingPool<LoadedHalves, HalfPair>(halves, MaxLoadedTomograms, (pair, _) => Load(pair, device), PreloadedTomograms, device);
+            using var pool = new RotatingPool<LoadedHalves, HalfPair>(halves, loaded, (pair, _) => Load(pair, device), PreloadedTomograms, device);
             using var queue = new BoundedQueue<Batch>(QueuedBatches);
             using var cancellation = new CancellationTokenSource();
             Exception preparationError = null;
@@ -250,6 +256,18 @@ namespace Warp
         /// Both halves normalized by their combined central regions (<see cref="CentralMeanStd"/>) and prefiltered for
         /// cubic interpolation.
         /// </summary>
+        /// <summary>
+        /// How many tomograms' half pairs of <paramref name="pairBytes"/> training keeps loaded on the GPU, besides the
+        /// preloaded ones: together they take <see cref="TomogramGpuShare"/> of <paramref name="freeBytes"/>, the rest is
+        /// left to the network.
+        /// </summary>
+        public static int LoadedTomograms(long pairBytes, long freeBytes) =>
+            (int)Math.Clamp((long)(freeBytes * TomogramGpuShare) / Math.Max(1, pairBytes) - PreloadedTomograms, MinLoadedTomograms, MaxLoadedTomograms);
+
+        /// <summary>
+        /// Loads a series' half-tomograms onto the GPU, normalized and prefiltered for cubic interpolation. Batches are cut
+        /// from the GPU copies, so the host copies are freed.
+        /// </summary>
         static LoadedHalves Load(HalfPair pair, int device)
         {
             GPU.SetDevice(device);
@@ -261,6 +279,7 @@ namespace Warp
             {
                 Normalize(half, pair.MeanStd.Value);
                 GPU.PrefilterForCubic(half.GetDevice(Intent.ReadWrite), half.Dims);
+                half.FreeHost();
             }
 
             return new LoadedHalves(odd, even);

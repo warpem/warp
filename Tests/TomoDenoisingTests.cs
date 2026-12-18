@@ -25,6 +25,47 @@ public sealed class TomoDenoisingTests : IDisposable
         return rate;
     }
 
+    // Denoising copies each tile's voxels as a box: along each axis the boxes cover the tomogram once, and each voxel
+    // comes from the tile whose centre is closest, as when every tile was kept and each voxel picked afterwards.
+    [Theory]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(100)]
+    [InlineData(442)]
+    [InlineData(1180)]
+    public void EachVoxelComesFromTheClosestTileOnce(int dim)
+    {
+        const int Window = 64;
+        int valid = Window / 2, positions = (dim + valid - 1) / valid;
+        float step = (float)(dim - Window) / Math.Max(positions - 1, 1);
+
+        var ranges = NoiseNet3DTorch.OwnedRanges(dim, positions, step, Window);
+
+        int next = 0;
+        for (int t = 0; t < positions; t++)
+        {
+            if (ranges[t].End == ranges[t].Start) continue;
+            Assert.Equal(next, ranges[t].Start);
+            for (int x = ranges[t].Start; x < ranges[t].End; x++)
+                Assert.Equal(t, (int)Math.Max(0, Math.Min(positions - 1, (int)(((float)x - Window / 2) / step + 0.5f))));
+            next = ranges[t].End;
+        }
+        Assert.Equal(dim, next);
+    }
+
+    // The loaded half pairs and the preloaded ones take half the GPU's free memory: small tomograms load as many as
+    // training ever keeps, large ones fewer, and never fewer than two.
+    [Fact]
+    public void LargeTomogramsLoadFewerAtOnce()
+    {
+        const long GB = 1L << 30;
+        Assert.Equal(10, TomoDenoising.LoadedTomograms(GB / 2, 75 * GB));
+        // The halves of a 1180 × 1180 × 442 tomogram, 4.9 GB, on an 80 GB GPU and on a 40 GB one.
+        long pair = 1180L * 1180 * 442 * 2 * sizeof(float);
+        Assert.Equal(6, TomoDenoising.LoadedTomograms(pair, 75 * GB));
+        Assert.Equal(2, TomoDenoising.LoadedTomograms(pair, 35 * GB));
+    }
+
     [Fact]
     public void LearningRateWarmsUpThenDecaysLinearlyAsNoise2MapTrains()
     {

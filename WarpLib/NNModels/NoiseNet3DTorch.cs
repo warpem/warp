@@ -451,14 +451,21 @@ namespace Warp
                                         (int)(Z * PositionStep.Z + DimsWindow.Z / 2));
             }
 
-            float[][] PredictionTiles = new float[Positions.Length][];
+            // Each voxel takes the prediction of the tile whose centre is closest along each axis. A tile's voxels form a
+            // box, copied into the volume's host data as soon as the tile is predicted, so one tile is held at a time; the
+            // tiles are still extracted from the device copy, which keeps the input until the end.
+            var OwnedX = OwnedRanges(Dims.X, DimsPositions.X, PositionStep.X, DimsWindow.X);
+            var OwnedY = OwnedRanges(Dims.Y, DimsPositions.Y, PositionStep.Y, DimsWindow.Y);
+            var OwnedZ = OwnedRanges(Dims.Z, DimsPositions.Z, PositionStep.Z, DimsWindow.Z);
+            noisy.GetDevice(Intent.Read);
+            float[][] Denoised = noisy.GetHost(Intent.Read);
+            float[] TileData = new float[DimsWindow.Elements()];
 
             Image[] Extracted = Helper.ArrayOfFunction(i => new Image(new int3(DimsWindow.X, DimsWindow.Y, DimsWindow.Z * BatchSize)), NThreads);
 
             Helper.ForCPU(0, (Positions.Length + BatchSize - 1) / BatchSize, NThreads,
                 (threadID) => GPU.SetDevice(GPUID),
                 (ib, threadID) =>
-                //for (int b = 0; b < Positions.Length; b += BatchSize)
                 {
                     int b = ib * BatchSize;
                     int CurBatch = Math.Min(BatchSize, Positions.Length - b);
@@ -477,13 +484,24 @@ namespace Warp
 
                     for (int i = 0; i < CurBatch; i++)
                     {
-                        float[] TileData = ArrayPool<float>.Rent(DimsWindow.X * DimsWindow.Y * DimsWindow.Z);
-                        GPU.CopyDeviceToHost(PredictionData.GetDeviceSlice(i * DimsWindow.Z, Intent.Read),
-                                             TileData,
-                                             TileData.Length);
+                        int ID = b + i;
+                        GPU.CopyDeviceToHost(PredictionData.GetDeviceSlice(i * DimsWindow.Z, Intent.Read), TileData, TileData.Length);
 
-                        PredictionTiles[b + i] = TileData;
-                        //PredictionTiles[b + i] = PredictionData.Skip(i * Dim * Dim * Dim).Take(Dim * Dim * Dim).ToArray();
+                        int3 Position = Positions[ID];
+                        var (X, Y, Z) = (OwnedX[ID % DimsPositions.X], OwnedY[(ID % (int)DimsPositions.ElementsSlice()) / DimsPositions.X], OwnedZ[ID / (int)DimsPositions.ElementsSlice()]);
+                        for (int z = Z.Start; z < Z.End; z++)
+                        {
+                            int LocalZ = Math.Max(0, Math.Min(DimsWindow.Z - 1, z - Position.Z + DimsWindow.Z / 2));
+                            for (int y = Y.Start; y < Y.End; y++)
+                            {
+                                int LocalY = Math.Max(0, Math.Min(DimsWindow.Y - 1, y - Position.Y + DimsWindow.Y / 2));
+                                for (int x = X.Start; x < X.End; x++)
+                                {
+                                    int LocalX = Math.Max(0, Math.Min(DimsWindow.X - 1, x - Position.X + DimsWindow.X / 2));
+                                    Denoised[z][y * Dims.X + x] = TileData[(LocalZ * DimsWindow.Y + LocalY) * DimsWindow.X + LocalX];
+                                }
+                            }
+                        }
                     }
                 }, null);
 
@@ -491,30 +509,25 @@ namespace Warp
                 item.Dispose();
 
             noisy.FreeDevice();
+            noisy.GetHost(Intent.Write);
+        }
 
-            float[][] Denoised = noisy.GetHost(Intent.Write);
-            for (int z = 0; z < Dims.Z; z++)
+        /// <summary>
+        /// Along one axis of <paramref name="dim"/> voxels, the voxels each of <paramref name="positions"/> tiles
+        /// (<paramref name="window"/> wide, <paramref name="step"/> apart) supplies: those closest to its centre, as
+        /// [Start, End); a tile closest to none has an empty range.
+        /// </summary>
+        public static (int Start, int End)[] OwnedRanges(int dim, int positions, float step, int window)
+        {
+            var ranges = Helper.ArrayOfFunction(i => (Start: 0, End: 0), positions);
+            var seen = new bool[positions];
+            for (int x = 0; x < dim; x++)
             {
-                for (int y = 0; y < Dims.Y; y++)
-                {
-                    for (int x = 0; x < Dims.X; x++)
-                    {
-                        int ClosestX = (int)Math.Max(0, Math.Min(DimsPositions.X - 1, (int)(((float)x - DimsWindow.X / 2) / PositionStep.X + 0.5f)));
-                        int ClosestY = (int)Math.Max(0, Math.Min(DimsPositions.Y - 1, (int)(((float)y - DimsWindow.Y / 2) / PositionStep.Y + 0.5f)));
-                        int ClosestZ = (int)Math.Max(0, Math.Min(DimsPositions.Z - 1, (int)(((float)z - DimsWindow.Z / 2) / PositionStep.Z + 0.5f)));
-                        int ClosestID = (ClosestZ * DimsPositions.Y + ClosestY) * DimsPositions.X + ClosestX;
-
-                        int3 Position = Positions[ClosestID];
-                        int LocalX = Math.Max(0, Math.Min(DimsWindow.X - 1, x - Position.X + DimsWindow.X / 2));
-                        int LocalY = Math.Max(0, Math.Min(DimsWindow.Y - 1, y - Position.Y + DimsWindow.Y / 2));
-                        int LocalZ = Math.Max(0, Math.Min(DimsWindow.Z - 1, z - Position.Z + DimsWindow.Z / 2));
-
-                        Denoised[z][y * Dims.X + x] = PredictionTiles[ClosestID][(LocalZ * DimsWindow.Y + LocalY) * DimsWindow.X + LocalX];
-                    }
-                }
+                int closest = (int)Math.Max(0, Math.Min(positions - 1, (int)(((float)x - window / 2) / step + 0.5f)));
+                if (!seen[closest]) { ranges[closest] = (x, x + 1); seen[closest] = true; }
+                else ranges[closest].End = x + 1;
             }
-
-            ArrayPool<float>.ReturnMultiple(PredictionTiles, false);
+            return ranges;
         }
 
         public static (Image[] Halves1, Image[] Halves2, float2[] Stats) TrainOnVolumes(NoiseNet3DTorch network,
