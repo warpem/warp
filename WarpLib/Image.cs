@@ -390,8 +390,7 @@ namespace Warp
         }
 
         /// <summary>
-        /// Frees the host copy, keeping the data on the device; reading on the host copies it back. The arrays go to the
-        /// garbage collector, not back to <see cref="ArrayPool{T}"/>, which would keep them.
+        /// Frees the host copy, keeping the data on the device; reading on the host copies it back.
         /// </summary>
         public void FreeHost()
         {
@@ -402,6 +401,7 @@ namespace Warp
                 if (IsHostDirty || IsHostPinnedDirty)
                     GetDevice(Intent.Read);
 
+                ArrayPool<float>.ReturnMultiple(_HostData, clearArray: true);
                 _HostData = null;
                 IsHostDirty = false;
                 IsDeviceDirty = true;
