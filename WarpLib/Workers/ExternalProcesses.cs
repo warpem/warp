@@ -23,7 +23,7 @@ public sealed class ExternalProcesses
     /// <summary>
     /// Starts <paramref name="info"/>, forwards each line of its standard output and error to <paramref name="output"/>,
     /// and waits for it to exit. A nonzero exit code throws an <see cref="ExternalToolException"/> naming the tool as
-    /// <paramref name="name"/>.
+    /// <paramref name="name"/>, with the tool's last output line that reports an error (or its last line).
     /// </summary>
     public void Run(ProcessStartInfo info, string name, Action<string> output)
     {
@@ -33,8 +33,19 @@ public sealed class ExternalProcesses
         WithParentDeathSignal(info);
 
         using var process = new Process { StartInfo = info };
-        process.OutputDataReceived += (_, args) => { if (args.Data != null) output(args.Data); };
-        process.ErrorDataReceived += (_, args) => { if (args.Data != null) output(args.Data); };
+        var tail = new Queue<string>();
+        void Received(string line)
+        {
+            if (line == null) return;
+            output(line);
+            lock (tail)
+            {
+                if (line.Trim().Length > 0) tail.Enqueue(line.Trim());
+                if (tail.Count > TailLines) tail.Dequeue();
+            }
+        }
+        process.OutputDataReceived += (_, args) => Received(args.Data);
+        process.ErrorDataReceived += (_, args) => Received(args.Data);
 
         lock (sync)
         {
@@ -55,8 +66,20 @@ public sealed class ExternalProcesses
         }
 
         if (process.ExitCode != 0)
-            throw new ExternalToolException(name, process.ExitCode);
+        {
+            string[] lines;
+            lock (tail) lines = tail.ToArray();
+            throw new ExternalToolException(name, process.ExitCode, ReportedError(lines));
+        }
     }
+
+    const int TailLines = 50;
+
+    /// <summary>The last of <paramref name="lines"/> that reports an error, else the last one; null for none.</summary>
+    static string ReportedError(IReadOnlyList<string> lines) =>
+        lines.LastOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase) || l.Contains("fatal", StringComparison.OrdinalIgnoreCase)
+                                 || l.Contains("abort", StringComparison.OrdinalIgnoreCase))
+        ?? lines.LastOrDefault();
 
     /// <summary>Kills every running tool with its descendants, waits up to <paramref name="timeout"/> for them to exit, and refuses new ones.</summary>
     public void EndAll(TimeSpan timeout)
@@ -132,7 +155,9 @@ public sealed class ExternalProcesses
 }
 
 /// <summary>An external tool ran and exited with a nonzero code.</summary>
-public sealed class ExternalToolException(string name, int exitCode) : Exception($"{name} exited with code {exitCode}")
+/// <summary>A tool that exited with a nonzero code; the message adds the error line it printed, when there is one.</summary>
+public sealed class ExternalToolException(string name, int exitCode, string reported = null)
+    : Exception($"{name} exited with code {exitCode}" + (string.IsNullOrEmpty(reported) ? "" : $": {reported}"))
 {
     public int ExitCode { get; } = exitCode;
 }

@@ -257,7 +257,7 @@ public sealed class MissAlignmentTests : IDisposable
 
         MissAlignmentResult result = RunTool(series, tool, output);
 
-        Assert.Equal("MissAlignment exited with code 1", result.Error);
+        Assert.Equal("MissAlignment exited with code 1: out of memory", result.Error);
         Assert.Equal((0, 0), (result.StepsTotal, result.StepsFailed));
         Assert.Contains("out of memory", output);
         Assert.Equal(original, File.ReadAllBytes(series.XMLPath));

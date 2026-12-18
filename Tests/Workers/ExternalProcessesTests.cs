@@ -36,6 +36,22 @@ public sealed class ExternalProcessesTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => processes.Run(new ProcessStartInfo(tool) { WorkingDirectory = root }, "tool", _ => { }));
     }
 
+    // A failing tool's message carries the last line it printed that reports an error, as Etomo's submfg prints the
+    // program that failed inside it.
+    [Fact]
+    public void AFailedToolNamesTheErrorItPrinted()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string tool = Path.Combine(root, "submfg.sh");
+        File.WriteAllText(tool, "#!/bin/sh\necho 'Running align.com ... Error executing align.com'\necho 'ERROR: tiltalign -StandardInput: exited with status 134'\necho 'done' >&2\nexit 1\n");
+        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var e = Assert.Throws<ExternalToolException>(() => new ExternalProcesses().Run(new ProcessStartInfo(tool) { WorkingDirectory = root }, "submfg", _ => { }));
+
+        Assert.Equal("submfg exited with code 1: ERROR: tiltalign -StandardInput: exited with status 134", e.Message);
+        Assert.Equal(1, e.ExitCode);
+    }
+
     int ReadPid(string name)
     {
         string path = Path.Combine(root, name);
