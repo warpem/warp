@@ -2152,6 +2152,31 @@ namespace Warp
                     if (Header.Dimensions.X != imageGain.Dims.X || Header.Dimensions.Y != imageGain.Dims.Y)
                         throw new Exception("Gain reference dimensions do not match image.");
 
+            if (Header is HeaderEER eer && defectMap != null)
+            {
+                int raw = eer.DimensionsUngrouped.Z;
+                int group = EerRenderer.FramesPerGroup(raw, options.EERGroupFrames);
+                int count = Math.Min(redNFrames > 0 ? redNFrames : NFrames, raw / group);
+                int side = (int)Math.Round((imageGain?.Dims.X ?? EerRenderer.PhysicalSize) / options.DownsampleFactor) / 2 * 2;
+                var frames = new Image[count];
+                try
+                {
+                    EerRenderer.RenderStack(DataPath, null, EerIndex.Read(DataPath, null, raw), group, count, imageGain,
+                        side, 6, IntPtr.Zero, null, defects: defectMap, onGroup: (z, data) =>
+                        {
+                            frames[z] = new Image(IntPtr.Zero, new int3(side, side, 1));
+                            GPU.CopyDeviceToDevice(data, frames[z].GetDevice(Intent.Write), (long)side * side);
+                        });
+                    frameData = frames;
+                    return;
+                }
+                catch
+                {
+                    foreach (var frame in frames) frame?.Dispose();
+                    throw;
+                }
+            }
+
             int EERSupersample = 1;
             if (imageGain != null && IsEER)
             {
@@ -2167,14 +2192,7 @@ namespace Warp
             int EERGroupFrames = 1;
             if (IsEER)
             {
-                if (HeaderEER.GroupNFrames > 0)
-                    EERGroupFrames = HeaderEER.GroupNFrames;
-                else if (HeaderEER.GroupNFrames < 0)
-                {
-                    int NFrames = -HeaderEER.GroupNFrames;
-                    EERGroupFrames = Header.Dimensions.Z / NFrames;
-                }
-
+                EERGroupFrames = EerRenderer.FramesPerGroup(Header.Dimensions.Z, HeaderEER.GroupNFrames);
                 Header.Dimensions.Z /= EERGroupFrames;
             }
 
@@ -2197,7 +2215,7 @@ namespace Warp
                 RawLayers[CurrentDevice] = Helper.ArrayOfFunction(i => new float[Header.Dimensions.ElementsSlice()], NThreads);
 
             Image[] GPULayers = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, Header.Dimensions.Slice()), GPUThreads);
-            Image[] DefectLayers = defectMap != null && !IsEER ? Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, Header.Dimensions.Slice()), GPUThreads) : null;
+            Image[] DefectLayers = defectMap != null ? Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, Header.Dimensions.Slice()), GPUThreads) : null;
 
             float ScaleFactor = 1 / (float)options.DownsampleFactor;
 
@@ -2207,8 +2225,6 @@ namespace Warp
 
             Image[] FrameData = Helper.ArrayOfFunction(i => new Image(IntPtr.Zero, ScaledDims.Slice()), ScaledDims.Z);
 
-            // As in preprocessing: EER frames too are multiplied by the gain (EerRenderer does so per electron), and only
-            // the others are corrected for defects.
             void Correct(int t)
             {
                 if (imageGain != null)

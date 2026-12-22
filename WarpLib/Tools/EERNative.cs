@@ -70,6 +70,9 @@ namespace Warp
         [DllImport("NativeAcceleration", EntryPoint = "EERCreateRenderer")]
         public static extern IntPtr CreateRenderer(int outputSize, int gridSize, int kernelWidth, int slots, long slotCapacity, float scale);
 
+        [DllImport("NativeAcceleration", EntryPoint = "EERRendererSetDefects")]
+        internal static extern int RendererSetDefects(IntPtr renderer, IntPtr locations, IntPtr neighbors, int count, IntPtr tiles, int pixels);
+
         /// <summary>Copies a batch from pinned memory (slot s at positions + s * slotCapacity) on the renderer's copy stream.</summary>
         [DllImport("NativeAcceleration", EntryPoint = "EERRendererUpload")]
         public static extern void RendererUpload(IntPtr renderer, IntPtr h_positions, long[] h_counts, int slots);

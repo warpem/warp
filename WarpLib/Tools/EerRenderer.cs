@@ -218,6 +218,32 @@ namespace Warp.Tools
         static readonly Batch[] Batches = { new(), new() };
         static readonly object BatchesLock = new();
 
+        public static int FramesPerGroup(int frames, int grouping) =>
+            grouping > 0 ? grouping : grouping < 0 ? Math.Max(1, frames / -grouping) : 1;
+
+        // The legacy workers keep the decoded stack on the host. Repair detector pixels before
+        // cropping, just as in WarpWorker2, without materializing their 16K images.
+        public static Image LoadCorrectedStack(string path, int rawFrames, int grouping, int size,
+                                               Image gain, DefectModel defects, int threads)
+        {
+            int groupFrames = FramesPerGroup(rawFrames, grouping);
+            int groups = rawFrames / groupFrames;
+            if (groups == 0) throw new InvalidDataException($"{path} has fewer than {groupFrames} frames.");
+            var index = EerIndex.Read(path, null, rawFrames);
+            var stack = new Image(new int3(size, size, groups));
+            try
+            {
+                RenderStack(path, null, index, groupFrames, groups, gain, size, threads, IntPtr.Zero,
+                            stack.GetHost(Intent.Write), defects: defects);
+                return stack;
+            }
+            catch
+            {
+                stack.Dispose();
+                throw;
+            }
+        }
+
         /// <summary>
         /// Renders an EER movie's frame groups (groupFrames frames each, the first groups*groupFrames frames) into
         /// deviceStack (groups slices of outputSize² floats on the device) or hostStack, multiplying by gain if given.
@@ -227,9 +253,11 @@ namespace Warp.Tools
         /// </summary>
         public static long RenderStack(string path, FileInMemory memory, EerIndex index, int groupFrames, int groups, Image gain,
                                        int outputSize, int threads, IntPtr deviceStack, float[][] hostStack, int kernelWidth = -1,
-                                       Action<int, IntPtr> onGroup = null)
+                                       Action<int, IntPtr> onGroup = null, DefectModel defects = null)
         {
             CheckGain(gain);
+            if (defects != null && defects.Dims != new int2(PhysicalSize))
+                throw new ArgumentException($"An EER defect map must be {PhysicalSize}x{PhysicalSize} physical pixels. Received {defects.Dims}.");
             int frames = groupFrames * groups;
             if (groupFrames < 1 || groups < 1 || frames > index.Frames)
                 throw new ArgumentOutOfRangeException(nameof(groups), $"{groups} groups of {groupFrames} frames do not fit in {index.Frames} frames.");
@@ -249,6 +277,11 @@ namespace Warp.Tools
 
                 using SafeFileHandle file = memory == null ? File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
                 using var renderer = new EerRenderer(outputSize, batchFrames, slotCapacity, groupFrames, LargestGain(gain), kernelWidth);
+                if (defects is { NDefects: > 0 } &&
+                    EERNative.RendererSetDefects(renderer.Handle, defects.DefectLocations, defects.DefectNeighbors, defects.NDefects,
+                                                 defects.EerTiles, defects.EerBufferPixels) == 0)
+                    throw new OutOfMemoryException("Could not initialize the EER detector defect buffers.");
+
                 IntPtr scratch = deviceStack == IntPtr.Zero ? GPU.MallocDevice(sliceElements) : IntPtr.Zero;
 
                 Task Decode(int first, Batch batch) => Task.Run(() => DecodeBatch(path, memory, file, index, first, Math.Min(batchFrames, frames - first), slotCapacity, threads, batch));
@@ -297,6 +330,7 @@ namespace Warp.Tools
                     renderer.WaitForUploads();
                     if (scratch != IntPtr.Zero)
                         GPU.FreeDevice(scratch);
+                    GC.KeepAlive(defects); // The GPU reads the model's neighbor lists throughout the render.
                 }
                 return electrons;
             }

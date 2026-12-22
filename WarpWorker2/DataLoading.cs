@@ -395,14 +395,13 @@ static partial class WorkerProcess
     /// positions, but without its 1 GB image per frame group, the upload of that and a 16K transform. Frame groups follow
     /// HeaderEER.GroupNFrames as before, leaving out frames past the last whole group. The output is the 4K grid scaled by
     /// scaleFactor, whatever the gain's size, and the gain (4K, 8K or 16K) multiplies each electron by its pixel's value.
-    /// Defects are not corrected in EER movies, as before.
+    /// Defect correction uses physical 4K coordinates before resampling.
     /// </summary>
     static Image LoadAndPrepareEerStack(string path, HeaderEER header, bool inMemory, decimal scaleFactor, bool correctGain, int maxThreads,
                                         Func<int3, Action<int, IntPtr, int>> frameSink = null)
     {
         int rawFrames = header.DimensionsUngrouped.Z;
-        int groupFrames = HeaderEER.GroupNFrames > 0 ? HeaderEER.GroupNFrames :
-                          HeaderEER.GroupNFrames < 0 ? Math.Max(1, rawFrames / -HeaderEER.GroupNFrames) : 1;
+        int groupFrames = EerRenderer.FramesPerGroup(rawFrames, HeaderEER.GroupNFrames);
         int groups = rawFrames / groupFrames;
         if (groups < 1)
             throw new Exception($"{path} has {rawFrames} frames, fewer than one group of {groupFrames}.");
@@ -426,9 +425,9 @@ static partial class WorkerProcess
                 long electrons = EerRenderer.RenderStack(path, inMemory ? MovieFile : null, index, groupFrames, groups, gain, size, maxThreads,
                                                          resident ? stack.GetDevice(Intent.Write) : IntPtr.Zero,
                                                          sink == null && !resident ? stack.GetHost(Intent.Write) : null,
-                                                         onGroup: sink == null ? null : (z, frame) => sink(z, frame, 0));
+                                                         onGroup: sink == null ? null : (z, frame) => sink(z, frame, 0), defects: DefectMap);
                 Console.WriteLine($"Rendered {groups} EER groups of {groupFrames} frames at {size}x{size}, {electrons / (double)(groups * groupFrames) / 1e3:F0}k electrons a frame, in {timer.Elapsed.TotalMilliseconds:F0} ms" +
-                                  (DefectMap != null ? "; the defect map is not applied to EER movies" : ""));
+                                  (DefectMap != null ? $", corrected {DefectMap.NDefects} detector pixels per group" : ""));
                 return stack;
             }
             // A streamed render can't start over: its sink already took the groups rendered before the failure.

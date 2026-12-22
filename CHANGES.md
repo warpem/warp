@@ -9,9 +9,10 @@
 
 ### Bug Fixes
 
+- **EER defect correction** uses a 4096 × 4096 mask on the physical detector. The GPU replaces masked pixels with the mean of nearby gain-corrected pixels in each frame group before Fourier cropping. Rebuild NativeAcceleration with the worker to use this option.
 - **Subtomograms of series with excluded tilts**: excluded tilts still counted in the normalization of each subtomogram and its 3D CTF, weakening the frequencies their slices cover; they now count in neither. With a dose limit, exclusion was looked up for the wrong tilts; it is now checked for the lowest-dose tilts themselves.
 - **Denoising phase-plate data**: the denoiser's Wiener deconvolution now applies the fitted phase shift, as CTF does elsewhere. Without a phase shift the output is unchanged.
-- **M frame loading**: EER gain references are now multiplied, as in preprocessing, instead of divided. Defect maps passed to M are now applied to TIFF/MRC frames, as in preprocessing. M refinements of EER data with a gain, or of other data with a defect map, will differ from earlier runs.
+- **M frame loading**: EER gain references are now multiplied, as in preprocessing, instead of divided. M applies the same defect correction as preprocessing for EER, TIFF and MRC frames. M refinements of EER data with a gain, or of other data with a defect map, will differ from earlier runs.
 - **Particles picked on denoised micrographs**: a denoised micrograph's sides are rounded to an even number of pixels, so its pixel size is close to the nominal one but not equal, and picks converted with the nominal value drifted by up to about half a pixel across the micrograph. The particle export command now takes the micrograph the picks were made on and converts them along each axis by its actual size; `MovieDenoising.DenoisedPixelSize` gives that pixel size. Calls without the micrograph behave as before.
 - **Truncated movie metadata**: a frame series' XML is now written to a temporary file and moved into place, so a worker killed while saving leaves the previous XML instead of a truncated one. A step that adds to the metadata (CTF, average export, picking, junk detection, particle extraction) now fails on an XML it cannot read, instead of replacing it, and every earlier result in it, with defaults. Saving now needs write access to the folder, and replaces a symbolic link with a file rather than writing through it.
 - **CTF scores for narrow defocus searches**: a defocus search too narrow to provide enough decoys of its own scored its fits as unknown (NaN). It now also takes decoys from above its range, up to 4.7 µm above its lower bound. Wider searches score as before.
@@ -26,7 +27,7 @@
 - **A failed task's background writes**: writes a failed task left running (particle stacks) are now waited for and reported with that task, instead of failing the next task on the worker.
 - **Task logs written after the outcome**: nothing is written to a task's log once its outcome is recorded, so a caller can remove logs as soon as it has the result.
 - **Taking a task back**: withdrawing a task no longer fails when an earlier withdrawal of the same task left its renamed file behind.
-- **GPU resources on failed loads and re-initialisation**: the FFT plans and buffers of a scaled stack load are released when a frame fails to load, and a worker re-initialised without a gain reference or defect map no longer keeps a released one from before. EER loads say when a defect map was given, since it is not applied to EER movies.
+- **GPU resources on failed loads and re-initialisation**: the FFT plans and buffers of a scaled stack load are released when a frame fails to load, and a worker re-initialised without a gain reference or defect map no longer keeps a released one from before.
 
 ### Changes for developers
 

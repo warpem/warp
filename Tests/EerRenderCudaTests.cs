@@ -255,6 +255,74 @@ public class EerRenderCudaTests : IDisposable
     }
 
     [CtfCudaFact]
+    public void DetectorDefectsUseGoodNeighborsBeforeCropping()
+    {
+        lock (GPU.Sync)
+        {
+            GPU.SetDevice(0);
+            // Across two tile boundaries. One detector pixel reports spurious events, the other is dead.
+            const int left = 1535 * 4096 + 255, right = left + 1, size = 1250;
+            var mask = new float[Pixels];
+            mask[left] = mask[right] = 1;
+            using var image = new Image(mask, new int3(4096, 4096, 1));
+            using var defects = new DefectModel(image, 4);
+            using var gain = new Image(image.Dims);
+            gain.TransformValues(_ => 1.5f);
+            // The second 24-frame group straddles the decoder batch boundary. Only it has local
+            // signal. Every good donor contributes 16 events, so each missing site gets one per subpixel.
+            var frames = new Electron[72][];
+            var expected = new Electron[frames.Length][];
+            for (int f = 0; f < frames.Length; f++)
+            {
+                var good = new List<Electron> { new(10000, 1, 3) };
+                bool illuminated = f >= 24 && f < 40;
+                if (illuminated)
+                    for (int y = -7; y <= 7; y++)
+                        for (int x = -7; x <= 8; x++)
+                        {
+                            int p = left + y * 4096 + x;
+                            if (p != left && p != right) good.Add(new Electron(p, f % 4, f / 4 % 4));
+                        }
+                frames[f] = good.Append(new Electron(left, 2, 3)).OrderBy(e => e.Pixel).ToArray();
+                if (illuminated)
+                {
+                    good.Add(new Electron(left, f % 4, f / 4 % 4));
+                    good.Add(new Electron(right, f % 4, f / 4 % 4));
+                }
+                expected[f] = good.ToArray();
+            }
+            string path = Path.Combine(root, "defects.eer");
+            WriteEer(path, frames, true, true);
+            var index = EerIndex.Read(path, null, frames.Length);
+            var reference = Reference(expected, 24, gain, size);
+            gain.GetHost(Intent.ReadWrite)[0][left] = 20;
+            foreach (int width in new[] { 4, 1 })
+            {
+                using var actual = new Image(new int3(size, size, 3));
+                EerRenderer.RenderStack(path, null, index, 24, 3, gain, size, 3, IntPtr.Zero,
+                                        actual.GetHost(Intent.Write), width, defects: defects);
+                for (int g = 0; g < 3; g++)
+                {
+                    var (error, meanRatio) = Compare(actual.GetHost(Intent.Read)[g], reference[g]);
+                    Assert.InRange(error, 0, width == 1 ? 1e-5 : .003);
+                    Assert.InRange(meanRatio, .999, 1.001);
+                }
+            }
+
+            // M requests a group count and consumes the frames directly on the GPU.
+            var options = new ProcessingOptionsMovieExport { PixelSize = 1, BinTimes = (decimal)Math.Log2(4096.0 / size), EERGroupFrames = -3 };
+            new Movie(path).LoadFrameData(options, gain, defects, out var loaded, 3);
+            try
+            {
+                Assert.Equal(3, loaded.Length);
+                for (int g = 0; g < 3; g++)
+                    Assert.InRange(Compare(loaded[g].GetHost(Intent.Read)[0], reference[g]).Item1, 0, .003);
+            }
+            finally { foreach (var frame in loaded) frame.Dispose(); }
+        }
+    }
+
+    [CtfCudaFact]
     public void RenderedGroupsMatchRenderingAt16KThenCropping()
     {
         lock (GPU.Sync)

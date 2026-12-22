@@ -14,6 +14,14 @@ The **Exposure** setting in Warp refers to the cumulative exposure of 1 group of
 Please note that the group size currently can't be changed for M's processing later. 
 M also doesn't implement any optimizations for finely fractionated data yet, so if you set the group size too small, you might run out of memory.
 
-EER files are currently presumed to originate from a Falcon 4 detector, which has a physical size of `4096`*x*`4096` px. 
-The acquisition software calculates non-integer centroid coordinates for every electron event, which the format preserves in up to 4x super-resolution. 
-In Warp, the size of the **gain reference** determines whether the super-resolution information is used. If you provide a 8192x8192 px gain reference, the EER data will be rendered in 2x super-resolution; 16384x16384 px will result in 4x super-resolution; a 4096x4096 px gain reference turns off super-resolution rendering.
+## Detector references in WarpWorker2
+
+For EER, specify the pixel size of the 4096 × 4096 physical detector. The gain can be
+4096, 8192 or 16384 pixels square. Each event uses its own subpixel position and the
+corresponding gain value.
+
+The optional defect map is always **4096 × 4096** (0 for good pixels, 1 for defects).
+The same flips and transpose apply to both references. For each frame group the renderer
+discards events from masked pixels and estimates their signal from nearby good pixels
+after gain correction. It distributes that estimate evenly across each masked pixel's
+4 × 4 subpixels before Fourier cropping to the output size.

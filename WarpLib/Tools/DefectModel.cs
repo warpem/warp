@@ -11,8 +11,11 @@ namespace Warp.Tools
     {
         public readonly int2 Dims;
         public readonly int NDefects = 0;
-        IntPtr DefectLocations;
-        IntPtr DefectNeighbors;
+        internal IntPtr DefectLocations { get; private set; }
+        internal IntPtr DefectNeighbors { get; private set; }
+
+        internal IntPtr EerTiles { get; private set; }
+        internal int EerBufferPixels { get; private set; }
 
         public DefectModel(Image defectImage, int minRadius)
         {
@@ -23,6 +26,9 @@ namespace Warp.Tools
             List<int[]> AllNeighborsList = new List<int[]>();
 
             float[] DefectData = defectImage.GetHost(Intent.Read)[0];
+            if (defectImage.Dims.Z != 1 || !DefectData.Contains(0f) || DefectData.Any(v => v < 0 || !float.IsFinite(v)))
+                throw new ArgumentException("A defect map must be a single nonnegative image with good pixels marked zero.");
+
             List<int> CurNeighbors = new List<int>(MinSamples);
 
             for (int i = 0; i < DefectData.Length; i++)
@@ -71,6 +77,8 @@ namespace Warp.Tools
 
                 #endregion
 
+                if (CurNeighbors.Count == 0)
+                    throw new ArgumentException($"No good pixels near detector defect ({X}, {Y}).");
                 AllLocationsList.Add(i);
                 AllNeighborsList.Add(CurNeighbors.ToArray());
             }
@@ -94,6 +102,24 @@ namespace Warp.Tools
 
             if (NDefects > 0)
             {
+                // Only detector tiles touching the mask or a donor need per-group electron totals.
+                // EERRender.cu indexes this table by 16x16 tile on the physical detector.
+                if (Dims == new int2(EerRenderer.PhysicalSize))
+                {
+                    const int side = EerRenderer.PhysicalSize / 16;
+                    int[] tiles = new int[side * side];
+                    Array.Fill(tiles, -1);
+                    void Include(int pixel)
+                    {
+                        int tile = (pixel / EerRenderer.PhysicalSize / 16) * side + pixel % EerRenderer.PhysicalSize / 16;
+                        if (tiles[tile] >= 0) return;
+                        tiles[tile] = EerBufferPixels;
+                        EerBufferPixels += 16 * 16;
+                    }
+                    foreach (int pixel in AllLocationsList) Include(pixel);
+                    foreach (int pixel in AllNeighbors) Include(pixel);
+                    EerTiles = GPU.MallocDeviceFromHostInt(tiles, tiles.Length);
+                }
                 DefectLocations = GPU.MallocDeviceFromHostInt(AllLocations, AllLocations.Length);
                 DefectNeighbors = GPU.MallocDeviceFromHostInt(AllNeighbors, AllNeighbors.Length);
             }
@@ -115,6 +141,11 @@ namespace Warp.Tools
 
         public void Dispose()
         {
+            if (EerTiles != IntPtr.Zero)
+            {
+                GPU.FreeDevice(EerTiles);
+                EerTiles = IntPtr.Zero;
+            }
             if (DefectLocations != IntPtr.Zero)
             {
                 GPU.FreeDevice(DefectLocations);

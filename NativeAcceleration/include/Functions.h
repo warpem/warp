@@ -364,6 +364,7 @@ extern "C" __declspec(dllexport) long long EERMaxElectrons(long long size, int c
 // cropped with the kernel divided out (a type 1 non-uniform FFT), approximating render-at-16K-then-crop.
 extern "C" __declspec(dllexport) void* EERCreateRenderer(int outputSize, int gridSize, int kernelWidth, int slots, long long slotCapacity, float scale);
 extern "C" __declspec(dllexport) void EERRendererUpload(void* handle, const unsigned int* h_positions, const long long* h_counts, int nslots);
+extern "C" __declspec(dllexport) int EERRendererSetDefects(void* handle, const int3* locations, const int* neighbors, int count, const int* tiles, int pixels);
 extern "C" __declspec(dllexport) void EERRendererSpread(void* handle, int firstSlot, int nslots, const float* d_gain, int gainSize);
 extern "C" __declspec(dllexport) void EERRendererBatchDone(void* handle);
 extern "C" __declspec(dllexport) void EERRendererWaitForUploads(void* handle);

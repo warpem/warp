@@ -86,7 +86,7 @@ Some camera sensors have small defective regions that can't be corrected using a
 reference. They won't affect alignments if they're small, but can be annoying,
 especially in tomography. Warp can use a **defect map** to fill those regions with the
 average value of their surroundings. The defect map must have the same dimensions as the
-gain reference, and contain pixel values = 1 in the defect regions and = 0 everywhere
+gain reference (for [EER](eer.md), use the 4096 × 4096 physical detector grid), and contain pixel values = 1 in the defect regions and = 0 everywhere
 else. The same flip X/Y and transpose operations will apply to the gain reference and
 defect map. Alternatively, you can have Warp create the defect map image based on a text
 description of rectangular regions. To do this, click **Select defect map**, change the

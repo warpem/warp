@@ -45,11 +45,82 @@ namespace
 		int slots;
 	};
 
+	// The detector mask is on the physical 4K grid, regardless of gain and output sampling.
+	struct Defects
+	{
+		const int3* locations;
+		const int* neighbors;
+		int count;
+		unsigned char* mask;
+		int* sums;
+		const int* tiles;
+		int pixels;
+
+		__device__ int Index(int pixel) const
+		{
+			int x = pixel % 4096, y = pixel / 4096;
+			int base = tiles[(y / 16) * 256 + x / 16];
+			return base < 0 ? -1 : base + (y % 16) * 16 + x % 16;
+		}
+	};
+
+	template<int W> __device__ inline void SpreadPoint(int a, int x, int y, float weight, int* grid, int n, float beta)
+	{
+		if (W == 1)
+		{
+			atomicAdd(grid + (size_t)y * n + x, __float2int_rn(weight));
+			return;
+		}
+		if (a >= W)
+			return;
+
+		// Grid coordinates: whole cell and fraction; the kernel's first node is ceil(fraction - W/2) cells away.
+		int gx = x * n, gy = y * n; // < 2^28: exact
+		float fx = (gx & (SuperSize - 1)) * (1.f / SuperSize), fy = (gy & (SuperSize - 1)) * (1.f / SuperSize);
+		int firstx = (int)ceilf(fx - W * 0.5f), firsty = (int)ceilf(fy - W * 0.5f);
+		float wx = weight * Kernel((firstx + a) - fx, beta, W);
+		int column = Wrap(firstx + a + (gx >> SuperShift), n), row = firsty + (gy >> SuperShift);
+
+		#pragma unroll
+		for (int b = 0; b < W; b++)
+			atomicAdd(grid + (size_t)Wrap(row + b, n) * n + column, __float2int_rn(Kernel((firsty + b) - fy, beta, W) * wx));
+	}
+
+	__global__ void MarkDefects(Defects d)
+	{
+		int i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i < d.count)
+			d.mask[d.Index(d.locations[i].x)] = 1;
+	}
+
+	// Fill each missing pixel with the group's gain-weighted neighborhood mean. No subpixel
+	// position was measured, so divide that weight uniformly among the 16 possible sites.
+	template<int W> __global__ void FillDefects(Defects d, int* grid, int n, float beta)
+	{
+		int3 loc = d.locations[blockIdx.x];
+		__shared__ float weight;
+		if (threadIdx.x < 32)
+		{
+			long long sum = 0;
+			for (int i = loc.y + threadIdx.x; i < loc.z; i += 32)
+				sum += d.sums[d.Index(d.neighbors[i])];
+			for (int offset = 16; offset; offset /= 2)
+				sum += __shfl_down_sync(0xffffffff, sum, offset);
+			if (threadIdx.x == 0)
+				weight = (float)sum / (16.f * (loc.z - loc.y));
+		}
+		__syncthreads();
+		if (threadIdx.x >= W * 16 || weight == 0) return;
+		int sub = threadIdx.x / W;
+		int x = (loc.x % 4096) * 4 + sub % 4, y = (loc.x / 4096) * 4 + sub / 4;
+		SpreadPoint<W>(threadIdx.x % W, x, y, weight, grid, n, beta);
+	}
+
 	// Electron positions are (y << 14) | x on the 16K grid, slot s's at positions + s * slotStride; the gain is
 	// gainSize square (4K, 8K or 16K) and multiplies each electron by its pixel's value. On the grid, an electron sits
 	// at position * gridSize / 16K. Chunks of the slots alternate, so a warp's electrons share a slot. L lanes share an
 	// electron, lane a adding its kernel's column a: each row's taps are then one contiguous write from the warp.
-	template<int W, int L> __global__ void SpreadKernel(const unsigned int* positions, long long slotStride, SlotCounts counts, const float* gain, int gainShift, int gainSize, int* grid, int n, float beta, float scale)
+	template<int W, int L> __global__ void SpreadKernel(const unsigned int* positions, long long slotStride, SlotCounts counts, const float* gain, int gainShift, int gainSize, int* grid, int n, float beta, float scale, Defects defects)
 	{
 		const int a = threadIdx.x % L;
 		const long long total = counts.chunks * counts.slots * ChunkElectrons;
@@ -66,24 +137,18 @@ namespace
 			int x = p & (SuperSize - 1), y = p >> SuperShift;
 			float weight = (gain != NULL ? gain[(size_t)(y >> gainShift) * gainSize + (x >> gainShift)] : 1.f) * scale;
 
-			if (W == 1)
+			if (defects.count)
 			{
-				atomicAdd(grid + (size_t)y * n + x, __float2int_rn(weight));
-				continue;
+				int i = defects.Index((y >> 2) * 4096 + (x >> 2));
+				if (i >= 0)
+				{
+					if (defects.mask[i])
+						continue;
+					if (a == 0)
+						atomicAdd(defects.sums + i, __float2int_rn(weight));
+				}
 			}
-			if (a >= W)
-				continue;
-
-			// Grid coordinates: whole cell and fraction; the kernel's first node is ceil(fraction - W/2) cells away.
-			int gx = x * n, gy = y * n; // < 2^28: exact
-			float fx = (gx & (SuperSize - 1)) * (1.f / SuperSize), fy = (gy & (SuperSize - 1)) * (1.f / SuperSize);
-			int firstx = (int)ceilf(fx - W * 0.5f), firsty = (int)ceilf(fy - W * 0.5f);
-			float wx = weight * Kernel((firstx + a) - fx, beta, W);
-			int column = Wrap(firstx + a + (gx >> SuperShift), n), row = firsty + (gy >> SuperShift);
-
-			#pragma unroll
-			for (int b = 0; b < W; b++)
-				atomicAdd(grid + (size_t)Wrap(row + b, n) * n + column, __float2int_rn(Kernel((firsty + b) - fy, beta, W) * wx));
+			SpreadPoint<W>(a, x, y, weight, grid, n, beta);
 		}
 	}
 
@@ -158,6 +223,7 @@ namespace
 		unsigned int* positions[2];
 		long long counts[2][MaxSlots];
 		int current;
+		Defects defects;
 		cufftHandle forward, back;
 		cudaStream_t copy;
 		cudaEvent_t uploaded[2], consumed[2];
@@ -208,6 +274,26 @@ __declspec(dllexport) void* EERCreateRenderer(int outputSize, int gridSize, int 
 		cudaEventRecord(r->consumed[b], 0);
 	}
 	return r;
+}
+
+// The caller owns the neighbor lists for the lifetime of this renderer.
+__declspec(dllexport) int EERRendererSetDefects(void* handle, const int3* locations, const int* neighbors, int count, const int* tiles, int pixels)
+{
+	Defects& d = ((Renderer*)handle)->defects;
+	if (d.mask || !locations || !neighbors || !tiles || pixels <= 0 || count <= 0)
+		return 0;
+	d.tiles = tiles;
+	d.pixels = pixels;
+	if (cudaMalloc((void**)&d.mask, pixels) != cudaSuccess ||
+		cudaMalloc((void**)&d.sums, pixels * sizeof(int)) != cudaSuccess)
+		return 0;
+	d.locations = locations;
+	d.neighbors = neighbors;
+	d.count = count;
+	cudaMemsetAsync(d.mask, 0, pixels, 0);
+	cudaMemsetAsync(d.sums, 0, pixels * sizeof(int), 0);
+	MarkDefects<<<(count + 255) / 256, 256>>>(d);
+	return 1;
 }
 
 // Copies a batch's frames from pinned host memory (slot s at h_positions + s * slotCapacity, h_counts[s] electrons)
@@ -265,12 +351,12 @@ __declspec(dllexport) void EERRendererSpread(void* handle, int firstSlot, int ns
 	const unsigned int* positions = r->positions[b] + firstSlot * r->slotCapacity;
 	switch (r->kernelWidth)
 	{
-	case 1: SpreadKernel<1, 1><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
-	case 4: SpreadKernel<4, 4><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
-	case 5: SpreadKernel<5, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
-	case 6: SpreadKernel<6, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
-	case 7: SpreadKernel<7, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
-	case 8: SpreadKernel<8, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale); break;
+	case 1: SpreadKernel<1, 1><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
+	case 4: SpreadKernel<4, 4><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
+	case 5: SpreadKernel<5, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
+	case 6: SpreadKernel<6, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
+	case 7: SpreadKernel<7, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
+	case 8: SpreadKernel<8, 8><<<blocks, threads>>>(positions, r->slotCapacity, counts, d_gain, gainShift, gainSize, r->grid, r->gridSize, beta, r->scale, r->defects); break;
 	}
 }
 
@@ -293,6 +379,20 @@ __declspec(dllexport) void EERRendererFinish(void* handle, float* d_output)
 {
 	Renderer* r = (Renderer*)handle;
 	size_t elements = (size_t)r->gridSize * r->gridSize;
+	if (r->defects.count)
+	{
+		float beta = KernelBeta(r->kernelWidth);
+		switch (r->kernelWidth)
+		{
+		case 1: FillDefects<1><<<r->defects.count, 32>>>(r->defects, r->grid, r->gridSize, beta); break;
+		case 4: FillDefects<4><<<r->defects.count, 4 * 16>>>(r->defects, r->grid, r->gridSize, beta); break;
+		case 5: FillDefects<5><<<r->defects.count, 5 * 16>>>(r->defects, r->grid, r->gridSize, beta); break;
+		case 6: FillDefects<6><<<r->defects.count, 6 * 16>>>(r->defects, r->grid, r->gridSize, beta); break;
+		case 7: FillDefects<7><<<r->defects.count, 7 * 16>>>(r->defects, r->grid, r->gridSize, beta); break;
+		case 8: FillDefects<8><<<r->defects.count, 8 * 16>>>(r->defects, r->grid, r->gridSize, beta); break;
+		}
+		cudaMemsetAsync(r->defects.sums, 0, r->defects.pixels * sizeof(int), 0);
+	}
 	ToFloatKernel<<<(unsigned int)((elements + 255) / 256 < 65536 ? (elements + 255) / 256 : 65536), 256>>>(r->grid, elements, 1.f / r->scale);
 	d_FFTR2C((float*)r->grid, r->gridft, &r->forward);
 	CropKernel<<<r->outputSize, min(256, NextMultipleOf(r->outputSize / 2 + 1, 32))>>>(r->gridft, r->gridSize, r->correction, r->outputft, r->outputSize);
@@ -307,6 +407,8 @@ __declspec(dllexport) void EERDestroyRenderer(void* handle)
 		return;
 	cudaStreamSynchronize(r->copy);
 	cudaStreamSynchronize(0);
+	if (r->defects.mask) cudaFree(r->defects.mask);
+	if (r->defects.sums) cudaFree(r->defects.sums);
 	cufftDestroy(r->forward);
 	cufftDestroy(r->back);
 	cudaFree(r->grid); cudaFree(r->gridft); cudaFree(r->outputft); cudaFree(r->correction); cudaFree(r->positions[0]); cudaFree(r->positions[1]);

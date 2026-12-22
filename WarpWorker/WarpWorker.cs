@@ -212,8 +212,8 @@ namespace WarpWorker
                 }
                 else if (Command.Name == "LoadGainRef")
                 {
-                    GainRef?.Dispose();
-                    DefectMap?.Dispose();
+                    GainRef?.Dispose(); GainRef = null;
+                    DefectMap?.Dispose(); DefectMap = null;
 
                     string GainPath = (string)Command.Content[0];
                     bool FlipX = (bool)Command.Content[1];
@@ -1189,6 +1189,16 @@ namespace WarpWorker
             bool IsTiff = header.GetType() == typeof(HeaderTiff);
             bool IsEER = header.GetType() == typeof(HeaderEER);
 
+            if (header is HeaderEER eer && DefectMap != null)
+            {
+                var gain = correctGain ? GainRef : null;
+                int size = (int)Math.Round(EerRenderer.PhysicalSize * scaleFactor) / 2 * 2;
+                OriginalStack?.Dispose();
+                OriginalStack = null;
+                return EerRenderer.LoadCorrectedStack(path, eer.DimensionsUngrouped.Z, HeaderEER.GroupNFrames,
+                                                       size, gain, DefectMap, maxThreads);
+            }
+
             if (GainRef != null && correctGain)
                 if (!IsEER)
                     if (header.Dimensions.X != GainRef.Dims.X || header.Dimensions.Y != GainRef.Dims.Y)
@@ -1197,14 +1207,7 @@ namespace WarpWorker
             int EERGroupFrames = 1;
             if (IsEER)
             {
-                if (HeaderEER.GroupNFrames > 0)
-                    EERGroupFrames = HeaderEER.GroupNFrames;
-                else if (HeaderEER.GroupNFrames < 0)
-                {
-                    int NFrames = -HeaderEER.GroupNFrames;
-                    EERGroupFrames = header.Dimensions.Z / NFrames;
-                }
-
+                EERGroupFrames = EerRenderer.FramesPerGroup(header.Dimensions.Z, HeaderEER.GroupNFrames);
                 header.Dimensions.Z /= EERGroupFrames;
             }
 
@@ -1350,7 +1353,7 @@ namespace WarpWorker
                         if (GainRef != null && correctGain)
                             GPULayers[GPUThreadID].MultiplySlices(GainRef); // Let's assume EER gain is always multiplicative now
 
-                        if (DefectMap != null && !IsEER)
+                        if (DefectMap != null)
                         {
                             GPU.CopyDeviceToDevice(GPULayers[GPUThreadID].GetDevice(Intent.Read),
                                                    GPULayers2[GPUThreadID].GetDevice(Intent.Write),
