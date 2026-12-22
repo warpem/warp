@@ -22,8 +22,9 @@ public class BlobPickerTests
         Assert.Equal(12.5f, command.Content[1]);
         Assert.Equal(0f, command.Content[2]);
         Assert.Equal(25f, command.Content[3]);
-        command = WorkerCommands.MicrographPickBlobs("mic.mrc", 12.5f, 8, 20.25f);
-        Assert.Equal(8f, command.Content[2]);
+        task.Main = new[] { WorkerCommands.MicrographPickBlobs("mic.mrc", 12.5f, innerRadius: 8.25f, minimumSeparation: 20.25f) };
+        command = TaskItem.FromJson(task.ToJson()).Main[0];
+        Assert.Equal(8.25f, command.Content[2]);
         Assert.Equal(20.25f, command.Content[3]);
     }
 
@@ -94,6 +95,24 @@ public class BlobPickerTests
             finally { Directory.Delete(directory, true); }
             using Image stack = new Image(new int3(16, 16, 2));
             Assert.Throws<ArgumentException>(() => BlobPicker.Pick(stack, 2));
+        }
+    }
+
+    [TemplateMatchCudaFact]
+    public void RingTemplateRanksTheRingAboveASolidParticleOfTheSameDiameter()
+    {
+        lock (GPU.Sync)
+        {
+            GPU.SetDevice(0);
+            var dims = new int3(112, 72, 1);
+            var data = Particles(dims.X, dims.Y, [(29, 43, 10, 4), (29, 43, 6, -4), (82, 26, 10, 4)], 17);
+            using var image = new Image(data, dims);
+            var ring = BlobPicker.Pick(image, 10, innerRadius: 6.05f).First();
+            Assert.Equal(new float2(29, 43), new float2(ring.X, ring.Y));
+            Assert.True(ring.Z > .99f);
+            var solid = BlobPicker.Pick(image, 10).First();
+            Assert.InRange(Math.Abs(solid.X - 82), 0, 1);
+            Assert.InRange(Math.Abs(solid.Y - 26), 0, 1);
         }
     }
 

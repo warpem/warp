@@ -82,7 +82,7 @@ static partial class WorkerProcess
     static void MockMicrographPickBlobs(NamedSerializableObject command)
     {
         string path=(string)command.Content[0];float radius=(float)command.Content[1];
-        if(!float.IsFinite(radius)||radius<=0)throw new ArgumentOutOfRangeException(nameof(radius));
+        BlobPicker.Validate(radius,(float)command.Content[2],(float)command.Content[3]);
         var header=MapHeader.ReadFromFile(path);var movie=new Movie(path);uint seed=MockSeed(path);
         float margin=MathF.Ceiling(2*radius);
         if(margin*2>=Math.Min(header.Dimensions.X,header.Dimensions.Y))throw new ArgumentException("Mock micrograph is too small for the full blob support.");

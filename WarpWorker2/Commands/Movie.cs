@@ -137,6 +137,8 @@ static partial class WorkerProcess
         float Separation = (float)Command.Content[3];
         string JunkMask = (string)Command.Content[4];
         float JunkDistance = (float)Command.Content[5];
+        if (InnerRadius > 0)
+            Console.WriteLine($"Picking rings with outer diameter {2 * Radius} px and inner diameter {2 * InnerRadius} px");
         string Output = BlobPicker.Match(Path, Radius, InnerRadius, Separation, JunkMask, JunkDistance);
         Console.WriteLine($"Picked blobs for {Path}: {Output}");
     }

@@ -1,6 +1,8 @@
 # Micrograph blob picker (WarpWorker2 only)
 
-Queue a worker command with:
+For a movie average or denoised micrograph, divide each diameter in Å by
+twice the pixel size of **that micrograph** in Å/px. For example, a ring with
+outer diameter 180 Å and inner diameter 90 Å at 3 Å/px uses these radii.
 
 ```csharp
 WorkerCommands.MicrographPickBlobs(
@@ -11,11 +13,13 @@ WorkerCommands.MicrographPickBlobs(
 ```
 
 The wire command is `MicrographPickBlobs`, with content `(string path,
-float radius, float innerRadius, float minimumSeparation)`. The handler also
-accepts omitted trailing arguments. It loads the micrograph directly, so no
+float radius, float innerRadius, float minimumSeparation, string junkMaskPath,
+float junkDistance)`. The command builder supplies defaults for optional
+arguments. The worker loads the micrograph directly, so no
 `LoadStack` init command is needed. There is no WarpTools verb for this command.
 
-All distances are in **input micrograph pixels**. The input must be a real,
+All command distances are in **input micrograph pixels**. Separation and
+clearance from a junk mask use the outer radius for both templates. The input must be a real,
 finite, single-plane micrograph. Radius must be positive, inner radius must be
 in `[0, radius)`, and separation must be positive. A ring must contain at least
 one sampled pixel. Intensities should have dark particles on a lighter background.
