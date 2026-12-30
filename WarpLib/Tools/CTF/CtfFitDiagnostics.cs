@@ -21,8 +21,9 @@ public static class CtfFitDiagnostics
     public sealed record Input(Image Image, CtfFitGeometry[] Geometry, int Group, CtfPowerSpectrum.Extractor FramesSummedBy = null,
         CtfPowerSpectrum.Extraction Extraction = null);
 
-    /// <summary>Full-Nyquist diagnostics after fitting. Only nuisance curves are refitted;
-    /// CTF parameters remain frozen. Stream one tilt/movie at a time to bound memory.</summary>
+    /// <summary>Full-spectrum diagnostics after fitting, up to Nyquist or as far as the extractor's grid samples the Thon
+    /// rings. Only nuisance curves are refitted; CTF parameters remain frozen. Stream one tilt/movie at a time to bound
+    /// memory.</summary>
     public static Result CreateFullSpectrum(CtfPowerSpectrum.Extractor extractor, IEnumerable<Input> inputs,
         CtfFitEngine.Fit fit, CTF[] references, CTF globalReference, int window, float[][] displays)
     {
@@ -69,8 +70,10 @@ public static class CtfFitDiagnostics
         if (sums == null) throw new ArgumentException("No diagnostic inputs.");
         for (int g = 0; g < displays.Length; g++) if (displayWeights[g] > 0)
             for (int i = 0; i < displays[g].Length; i++) displays[g][i] /= (float)displayWeights[g];
-        var groups = references.Select((r, i) => Finish(sums[i], weights[i], r, fourierSize, extractor.AperturePixels, models[i])).ToArray();
-        return new(groups, Finish(globalSum, globalWeight, globalReference, fourierSize, extractor.AperturePixels, globalModel));
+        // The curves end at the last frequency measured: the full spectrum may stop short of Nyquist.
+        int measured = Array.FindLastIndex(globalWeight, w => w > 0) + 1;
+        var groups = references.Select((r, i) => Finish(sums[i][..measured], weights[i][..measured], r, fourierSize, extractor.AperturePixels, models[i][..measured])).ToArray();
+        return new(groups, Finish(globalSum[..measured], globalWeight[..measured], globalReference, fourierSize, extractor.AperturePixels, globalModel[..measured]));
     }
 
     sealed class Accumulator

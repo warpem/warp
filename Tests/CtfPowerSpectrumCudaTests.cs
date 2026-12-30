@@ -22,6 +22,32 @@ public class CtfPowerSpectrumCudaTests
         (int)typeof(CtfPowerSpectrum).GetMethod("ApertureSize", BindingFlags.Static | BindingFlags.NonPublic)
             .Invoke(null, new object[] { dimensions, options });
 
+    static (int Size, double QMax) FourierGrid(int window, ProcessingOptionsMovieCTF options, bool fullSpectrum) =>
+        ((int, double))typeof(CtfPowerSpectrum).GetMethod("FourierGrid", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { window, options, fullSpectrum });
+
+    [Fact]
+    public void TheFullSpectrumStopsWhereA2048GridStopsSamplingTheRings()
+    {
+        // 0.729 Å/px at 300 kV: tilt-series CTF fitted to 7 Å with an 8 µm maximum defocus, and tilt movies fitted to
+        // 4 Å with 4 µm. Out to Nyquist, their rings need 16384- and 8192-pixel grids.
+        var series = new ProcessingOptionsMovieCTF { Window = 512, PixelSize = .729M, RangeMin = 2 * .729M / 30, RangeMax = 2 * .729M / 7, ZMin = .5M, ZMax = 8, Voltage = 300 };
+        var movies = new ProcessingOptionsMovieCTF { Window = 512, PixelSize = .729M, RangeMin = 2 * .729M / 20, RangeMax = 2 * .729M / 4, ZMin = .5M, ZMax = 4, Voltage = 300 };
+        double PerFrequency(ProcessingOptionsMovieCTF o) => 6 * CtfSpectrumFit.Wavelength(300) * (double)o.ZMax * 1e4 / .729;
+
+        Assert.Equal(2048, FourierGrid(832, series, false).Size);
+        var full = FourierGrid(832, series, true);
+        Assert.Equal(2048, full.Size);
+        Assert.Equal(2048 / PerFrequency(series), full.QMax, 9);
+        Assert.InRange(1 / full.QMax, 6.2, 6.4);
+        Assert.InRange(1 / FourierGrid(512, movies, true).QMax, 3.1, 3.3);
+        // A grid the rings fit in reaches Nyquist; patches wider than 1024 pixels keep a grid twice their size.
+        var coarse = new ProcessingOptionsMovieCTF { Window = 512, PixelSize = 2M, RangeMin = .1M, RangeMax = .5M, ZMin = .5M, ZMax = 5, Voltage = 300 };
+        Assert.Equal((1024, 1 / 4.0), FourierGrid(512, coarse, true));
+        Assert.Equal(4096, FourierGrid(1536, series, true).Size);
+        Assert.Equal(4096 / PerFrequency(series), FourierGrid(1536, series, true).QMax, 9);
+    }
+
     [Fact]
     public void ApertureProtectsPhysicalSupportAtSmallPixelsAndRespectsImageBounds()
     {

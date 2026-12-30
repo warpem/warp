@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 using ZLinq;
 
@@ -60,6 +61,34 @@ public static class CtfPowerSpectrum
     }
 
     /// <summary>
+    /// The largest grid the diagnostic full spectrum grows to for its Thon rings: past the frequency this grid samples
+    /// at the maximum defocus, it stops short of Nyquist instead.
+    /// </summary>
+    const int FullSpectrumGrid = 2048;
+
+    /// <summary>
+    /// The Fourier grid of patches <paramref name="window"/> pixels wide, at least twice the window, and the highest
+    /// frequency (1/Å) it holds. The Thon rings at the maximum defocus need about 6 samples per period, 6·λ·Z·q/pixel
+    /// grid pixels at frequency q. The fit samples them up to its high-resolution limit; the full spectrum up to Nyquist,
+    /// or as far as <see cref="FullSpectrumGrid"/> samples them.
+    /// </summary>
+    internal static (int Size, double QMax) FourierGrid(int window, ProcessingOptionsMovieCTF options, bool fullSpectrum)
+    {
+        double pixel = (double)options.BinnedPixelSizeMean;
+        double perFrequency = 6 * CtfSpectrumFit.Wavelength((double)options.Voltage) * (double)options.ZMax * 1e4 / pixel;
+        double qmax = (fullSpectrum ? 1 : (double)options.RangeMax) / (2 * pixel);
+        int size = 1;
+        while (size < Math.Max(window * 2, perFrequency * qmax)) size *= 2;
+        if (fullSpectrum && size > FullSpectrumGrid)
+        {
+            size = Math.Max(FullSpectrumGrid, (int)BitOperations.RoundUpToPowerOf2((uint)(window * 2)));
+            qmax = Math.Min(qmax, size / perFrequency);
+        }
+        if (size > 8192) throw new ArgumentException("CTF fitting requires an impractically large Fourier grid. Reduce the fitting frequency or maximum defocus.");
+        return (size, qmax);
+    }
+
+    /// <summary>
     /// Patch positions and Fourier-bin geometry of an extractor. They depend only on the image size and the CTF
     /// options below, so a worker computes them once per session instead of once per movie (the full-spectrum
     /// grid has millions of Fourier pixels to sort into bins).
@@ -83,11 +112,7 @@ public static class CtfPowerSpectrum
         {
             double pixel = (double)options.BinnedPixelSizeMean;
             int window = ApertureSize(dimensions, options);
-            double qmax = (fullSpectrum ? 1 : (double)options.RangeMax) / (2 * pixel);
-            int fftSize = 1;
-            double minimum = Math.Max(window * 2, 6 * CtfSpectrumFit.Wavelength((double)options.Voltage) * (double)options.ZMax * 1e4 * qmax / pixel);
-            while (fftSize < minimum) fftSize *= 2;
-            if (fftSize > 8192) throw new ArgumentException("CTF fitting requires an impractically large Fourier grid. Reduce the fitting frequency or maximum defocus.");
+            var (fftSize, qmax) = FourierGrid(window, options, fullSpectrum);
             const int sectors = 24;
             int radialBins = fftSize / 2, binCount = radialBins * sectors;
             var pixels = Enumerable.Range(0, binCount).Select(_ => new List<int>()).ToArray();
