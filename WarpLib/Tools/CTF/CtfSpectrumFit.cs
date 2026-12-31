@@ -18,17 +18,22 @@ public sealed class CtfSpectrumFit
     internal double[] CurrentWeights { get; private set; }
     internal int WeightVersion { get; private set; }
     internal readonly double VoltageKV, CsMM, Amplitude;
+    /// <summary>Spacing of the background and envelope spline knots, in Å⁻¹.</summary>
+    internal readonly double KnotSpacing;
+    public const double DefaultKnotSpacing = .025;
     readonly int knots;
     readonly double kDefocus, kCs, amplitudePhase;
     public static double Wavelength(double voltageKV) => 12.2643247 / Math.Sqrt(voltageKV * 1000 * (1 + voltageKV * 1000 * .978466e-6));
 
-    public CtfSpectrumFit(Sample[] samples, double voltageKV, double csMM, double amplitude, CtfSpectrumFit basisSource = null)
+    public CtfSpectrumFit(Sample[] samples, double voltageKV, double csMM, double amplitude, CtfSpectrumFit basisSource = null,
+        double knotSpacing = DefaultKnotSpacing)
     {
         if (samples == null || samples.Length < 16 || !double.IsFinite(voltageKV) || !(voltageKV > 0) || !double.IsFinite(csMM) || csMM < 0 || !double.IsFinite(amplitude) || amplitude < 0 || amplitude >= 1)
             throw new ArgumentException("Insufficient spectrum samples or invalid microscope parameters.");
         if (samples.Any(s => !double.IsFinite(s.Power) || s.Power < 0 || !(s.Count > 0) || !double.IsFinite(s.Count) || !double.IsFinite(s.Q2) || !(s.Q2 > 0) || !double.IsFinite(s.Q4) || !double.IsFinite(s.AstigX) || !double.IsFinite(s.AstigY)))
             throw new ArgumentException("Invalid power-spectrum samples.");
-        Samples = samples; VoltageKV = voltageKV; CsMM = csMM; Amplitude = amplitude;
+        if (!(knotSpacing > 0)) throw new ArgumentException("The spline knot spacing must be positive.");
+        Samples = samples; VoltageKV = voltageKV; CsMM = csMM; Amplitude = amplitude; KnotSpacing = knotSpacing;
         double lambda = Wavelength(voltageKV);
         kDefocus = Math.PI * lambda * 1e4;
         kCs = -.5 * Math.PI * csMM * 1e7 * lambda * lambda * lambda;
@@ -36,7 +41,7 @@ public sealed class CtfSpectrumFit
         double lo = Math.Sqrt(samples.Min(s => s.Q2)), hi = Math.Sqrt(samples.Max(s => s.Q2));
         if (!(hi > lo) || !samples.Any(s => s.Power > 0)) throw new ArgumentException("The spectrum has no frequency range or no power.");
         // A smooth nuisance basis, shared across angular sectors, describes broadband power.
-        int intervals = Math.Max(1, (int)Math.Round((hi - lo) / .025));
+        int intervals = Math.Max(1, (int)Math.Round((hi - lo) / knotSpacing));
         knots = intervals + 3;
         bool reuse = basisSource != null && basisSource.knots == knots && basisSource.Samples.Length == samples.Length;
         if (reuse) for (int i = 0; i < samples.Length; i++) reuse &= samples[i].Q2 == basisSource.Samples[i].Q2;

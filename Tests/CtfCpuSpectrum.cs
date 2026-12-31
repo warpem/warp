@@ -28,7 +28,8 @@ public sealed class CtfCpuSpectrum
 
     public static double Wavelength(double voltageKV) => 12.2643247 / Math.Sqrt(voltageKV * 1000 * (1 + voltageKV * 1000 * .978466e-6));
 
-    public CtfCpuSpectrum(Sample[] samples, double voltageKV, double csMM, double amplitude, CtfCpuSpectrum basisSource = null)
+    public CtfCpuSpectrum(Sample[] samples, double voltageKV, double csMM, double amplitude, CtfCpuSpectrum basisSource = null,
+        double knotSpacing = CtfSpectrumFit.DefaultKnotSpacing)
     {
         if (samples == null || samples.Length < 16 || !double.IsFinite(voltageKV) || !(voltageKV > 0) || !double.IsFinite(csMM) || csMM < 0 || !double.IsFinite(amplitude) || amplitude < 0 || amplitude >= 1)
             throw new ArgumentException("Insufficient spectrum samples or invalid microscope parameters.");
@@ -42,7 +43,7 @@ public sealed class CtfCpuSpectrum
         double lo = Math.Sqrt(samples.Min(s => s.Q2)), hi = Math.Sqrt(samples.Max(s => s.Q2));
         if (!(hi > lo) || !samples.Any(s => s.Power > 0)) throw new ArgumentException("The spectrum has no frequency range or no power.");
         // A smooth nuisance basis, shared across angular sectors, describes broadband power.
-        int intervals = Math.Max(1, (int)Math.Round((hi - lo) / .025));
+        int intervals = Math.Max(1, (int)Math.Round((hi - lo) / knotSpacing));
         knots = intervals + 3;
         bool reuse = basisSource != null && basisSource.knots == knots && basisSource.Samples.Length == samples.Length;
         if (reuse) for (int i = 0; i < samples.Length; i++) reuse &= samples[i].Q2 == basisSource.Samples[i].Q2;

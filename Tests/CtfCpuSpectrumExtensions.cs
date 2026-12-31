@@ -20,7 +20,7 @@ internal static class CtfCpuSpectrumExtensions
     static double[] Weights(CtfSpectrumFit s) => (double[])typeof(CtfSpectrumFit).GetProperty("CurrentWeights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(s);
     static CtfCpuSpectrum Reference(CtfSpectrumFit spectrum)
     {
-        var entry = Cache.GetValue(spectrum, s => new Entry { Cpu = new(s.Samples, Field(s, "VoltageKV"), Field(s, "CsMM"), Field(s, "Amplitude")) });
+        var entry = Cache.GetValue(spectrum, s => new Entry { Cpu = new(s.Samples, Field(s, "VoltageKV"), Field(s, "CsMM"), Field(s, "Amplitude"), knotSpacing: Field(s, "KnotSpacing")) });
         if (entry.Version != Version(spectrum))
         {
             if (Weights(spectrum) is { } weights) entry.Cpu.SetGpuWeights(weights, 0);

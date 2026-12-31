@@ -24,7 +24,7 @@ internal static class CtfCpuReference
                 double n = g.Sum(v => v.Count);
                 return new CtfSpectrumFit.Sample(g.Sum(v => v.Q2 * v.Count) / n, g.Sum(v => v.Q4 * v.Count) / n, 0, 0, g.Sum(v => v.Power * v.Count) / n, n);
             }).OrderBy(v => v.Q2).ToArray();
-            radial[k] = new(samples, (double)options.Voltage, (double)options.Cs, (double)options.Amplitude); delta[k] = offsets[index];
+            radial[k] = new(samples, (double)options.Voltage, (double)options.Cs, (double)options.Amplitude, knotSpacing: CtfFitEngine.InitializationKnotSpacing); delta[k] = offsets[index];
         }
         double q2max = records[0].Spectrum.Samples.Max(s => s.Q2);
         double step = Math.Min(.02, 1 / (8 * CtfSpectrumFit.Wavelength((double)options.Voltage) * 1e4 * q2max));

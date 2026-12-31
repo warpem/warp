@@ -111,6 +111,49 @@ public class CtfFitCudaTests
         }
     }
 
+    // A tilted specimen's patches lie at different defoci, so their pooled spectrum keeps weak Thon rings only at low
+    // frequency. Splines as flexible as the rings there let other basins fit about as well as the true one.
+    [CtfCudaFact]
+    public void MovieInitializationFindsWeakRingsOfTiltedSpecimen()
+    {
+        lock (GPU.Sync)
+        {
+            GPU.SetDevice(0);
+            var options = new ProcessingOptionsMovieCTF { Voltage = 300, Cs = 2.7M, Amplitude = .07M, ZMin = .5M, ZMax = 4 };
+            foreach (var (defocus, rings) in new[] { (.6, .05), (1.4, .03) })
+                for (int seed = 0; seed < 8; seed++)
+                {
+                    var result = CtfFitEngine.InitializeMovie(TiltedMovie(defocus, rings, seed), options);
+                    Assert.True(Math.Abs(result.Defocus - defocus) < .06, $"Defocus {defocus} µm, noise seed {seed}: found {result.Defocus:F3} µm.");
+                }
+        }
+    }
+
+    // 9 × 9 patches across a field whose defocus changes by 0.3 µm from one side to the other, as a 3000 Å field does
+    // at 48° tilt. Thon rings of relative strength `rings` sit on a rising background; each sample averages 30 pixels.
+    static CtfPowerSpectrum.Observation[] TiltedMovie(double defocus, double rings, int seed)
+    {
+        const int side = 9, radii = 200, sectors = 12;
+        const double gradient = .3, count = 30;
+        var options = new ProcessingOptionsMovieCTF { PixelSize = 1M, Voltage = 300, Cs = 2.7M, Amplitude = .07M };
+        var rng = new Random(1000 + seed);
+        var layout = new List<(double Q, double Angle)>();
+        for (int r = 0; r < radii; r++) for (int a = 0; a < sectors; a++) layout.Add((.05 + .2 * (r + .5) / radii, (a + .5) * Math.PI / sectors));
+        var coordinates = layout.Select(s => new float2((float)s.Q, (float)s.Angle)).ToArray();
+        return Enumerable.Range(0, side * side).Select(i =>
+        {
+            double x = (i % side + .5) / side, y = (i / side + .5) / side;
+            var ctf = CtfFitEngine.MakeCtf(options, defocus + gradient * (x - .5), 0, 0, 0).Get2D(coordinates, false, true, true);
+            var samples = layout.Select((s, j) =>
+            {
+                double noise = Math.Sqrt(-2 * Math.Log(1 - rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble());
+                double q2 = s.Q * s.Q, power = 1 + 2 * s.Q + rings * Math.Exp(-30 * q2) * ctf[j] * ctf[j];
+                return new CtfSpectrumFit.Sample(q2, q2 * q2, q2 * Math.Cos(2 * s.Angle), q2 * Math.Sin(2 * s.Angle), Math.Max(1e-3, power * (1 + noise / Math.Sqrt(count))), count);
+            }).ToArray();
+            return new CtfPowerSpectrum.Observation(new CtfSpectrumFit(samples, 300, 2.7, .07), new float3((float)x, (float)y, .5f), 0);
+        }).ToArray();
+    }
+
     [CtfCudaFact]
     public void BatchedTiltSeedsMatchIndependentSearchesAndUnequalMovieFrameGroups()
     {

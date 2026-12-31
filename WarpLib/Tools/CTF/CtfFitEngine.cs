@@ -32,6 +32,14 @@ public static class CtfFitEngine
         var pooled = new CtfSpectrumFit(samples, first.VoltageKV, first.CsMM, first.Amplitude, first);
         return Initialize(new[] { new CtfPowerSpectrum.Observation(pooled, new float3(.5f), 0) }, new double[1], options);
     }
+    /// <summary>
+    /// Knot spacing (Å⁻¹) of the background and envelope splines while defocus basins are searched and ranked. Where
+    /// the knots are as close as the Thon rings, as at low defocus, the envelope can rise wherever sin²γ happens to
+    /// line up with spectral structure the background cannot follow, and in a spectrum with weak rings the lowest
+    /// basin then fits best. Splines smoother than the rings make a defocus explain them across the band.
+    /// </summary>
+    public const double InitializationKnotSpacing = .1;
+
     // A radial, geometry-aware search locates several defocus basins before the full angular fit.
     public static (double Defocus, double Phase) Initialize(CtfPowerSpectrum.Observation[] records, double[] offsets, ProcessingOptionsMovieCTF options)
         => InitializeMany(new[] { records }, new[] { offsets }, options)[0];
@@ -55,7 +63,7 @@ public static class CtfFitEngine
                     double n = g.Sum(v => v.Count);
                     return new CtfSpectrumFit.Sample(g.Sum(v => v.Q2 * v.Count) / n, g.Sum(v => v.Q4 * v.Count) / n, 0, 0, g.Sum(v => v.Power * v.Count) / n, n);
                 }).OrderBy(v => v.Q2).ToArray();
-                radial.Add(new(samples, (double)options.Voltage, (double)options.Cs, (double)options.Amplitude));
+                radial.Add(new(samples, (double)options.Voltage, (double)options.Cs, (double)options.Amplitude, knotSpacing: InitializationKnotSpacing));
                 delta.Add(offsets[group][index]);
             }
         }
