@@ -38,6 +38,27 @@ public class CtfFullDiagnosticTests
         Assert.True(actual.Envelope.Interp((float)(zeroBin+30)/fft)<0);
     }
 
+    [Fact]
+    public void TheFittedProfileFollowsAMeasuredProfileThatStopsShortOfNyquist()
+    {
+        const int fourierSize=4096, measured=1352;
+        var ctf=new CTF{PixelSize=.729M,Voltage=300,Cs=2.7M,Amplitude=.07M,Defocus=1.4M};
+        var scale=new Cubic1D(new[]{new float2(0,1),new float2(.5f,1)});
+        var full=Enumerable.Range(0,fourierSize/2).Select(b=>new float2((float)b/fourierSize,0)).ToArray();
+
+        var expected=Movie.FittedProfile(ctf,full,scale);
+        var actual=Movie.FittedProfile(ctf,full[..measured],scale);
+
+        Assert.Equal(measured,actual.Length);
+        for (int b=0; b<measured; b++)
+        {
+            Assert.Equal(full[b].X,actual[b].X);
+            Assert.Equal(expected[b].Y,actual[b].Y,1e-6f);
+        }
+        float[] nyquist=ctf.Get1D(fourierSize/2,true);
+        Assert.Equal(nyquist[measured-1]*nyquist[measured-1],actual[measured-1].Y,1e-4f);
+    }
+
     [CtfCudaFact]
     public void FullDiagnosticsPreservePowerBeyondTheFitBandWithoutChangingParameters()
     {

@@ -223,16 +223,7 @@ namespace Warp
                 TiltSimulatedScale[tiltID] == null)
                 return null;
 
-            CTF TiltCTF = GetTiltCTF(tiltID);
-
-            float[] SimulatedCTF = TiltCTF.Get1D(TiltPS1D[tiltID].Length, true);
-
-            float2[] Result = new float2[SimulatedCTF.Length];
-            for (int i = 0; i < Result.Length; i++)
-                Result[i] = new float2(TiltPS1D[tiltID][i].X, SimulatedCTF[i] * SimulatedCTF[i] *
-                                                              TiltSimulatedScale[tiltID].Interp(TiltPS1D[tiltID][i].X));
-
-            return Result;
+            return FittedProfile(GetTiltCTF(tiltID), TiltPS1D[tiltID], TiltSimulatedScale[tiltID]);
         }
 
         public event Action TiltCTFProcessed;

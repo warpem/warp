@@ -295,18 +295,28 @@ namespace Warp
             }
         }
 
+        /// <summary>
+        /// The fitted CTF's power at each frequency of a measured profile, whose X is in cycles per pixel and may end
+        /// short of Nyquist.
+        /// </summary>
+        public static float2[] FittedProfile(CTF ctf, float2[] measured, Cubic1D scale)
+        {
+            float2[] Result = new float2[measured.Length];
+            for (int i = 0; i < Result.Length; i++)
+            {
+                float Amplitude = ctf.Get1D(measured[i].X / (float)ctf.PixelSize, true);
+                Result[i] = new float2(measured[i].X, Amplitude * Amplitude * scale.Interp(measured[i].X));
+            }
+
+            return Result;
+        }
+
         protected float2[] GetSimulated1D()
         {
             if (PS1D == null || SimulatedScale == null)
                 return null;
 
-            float[] SimulatedCTF = CTF.Get1D(PS1D.Length, true);
-
-            float2[] Result = new float2[PS1D.Length];
-            for (int i = 0; i < Result.Length; i++)
-                Result[i] = new float2(PS1D[i].X, SimulatedCTF[i] * SimulatedCTF[i] * SimulatedScale.Interp(PS1D[i].X));
-
-            return Result;
+            return FittedProfile(CTF, PS1D, SimulatedScale);
         }
 
         private Cubic1D _SimulatedBackground;
