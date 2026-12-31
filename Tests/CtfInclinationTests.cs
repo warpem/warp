@@ -190,7 +190,6 @@ public class CtfInclinationTests
             var initial=(double[])truth.Clone();Array.Fill(initial,2.035,0,36);
             var options=new ProcessingOptionsMovieCTF{FitThickness=true,Voltage=300,Cs=2.7M,Amplitude=.07M,ZMin=1,ZMax=4};
             var fit=CtfFitEngine.Refine(records,geometry,initial,options);
-            Assert.Null(fit.Reliability);
             foreach(var g in geometry)Assert.InRange(Math.Abs(g.Evaluate(fit.Parameters).Defocus-g.Evaluate(truth).Defocus),0,.002);
             Assert.True(geometry.Max(g=>g.Evaluate(fit.Parameters).Defocus)-geometry.Min(g=>g.Evaluate(fit.Parameters).Defocus)>.03);
         }

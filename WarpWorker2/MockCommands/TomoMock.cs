@@ -222,7 +222,6 @@ static partial class WorkerProcess
         series.GridCTFPhase = new CubicGrid(new int3(1, 1, n), phase);
         series.PlaneNormal = new float3(0, 0, 1);
         series.CTFSpecimenThicknessAngstrom = 1500 + seed % 1000;
-        series.CTFFitReliability = Array.Empty<CtfFitReliability.Curve>();
         CTF Tilt(int t) => new()
         {
             PixelSize = (decimal)sampling, Amplitude = options.Amplitude > 0 ? options.Amplitude : .07m, Defocus = (decimal)defocus[t],

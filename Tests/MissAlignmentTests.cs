@@ -149,9 +149,6 @@ public sealed class MissAlignmentTests : IDisposable
         Assert.Equal([true, true, true, true, false], merged.UseTilt);
         Assert.Equal(Angles, merged.Angles);
         Assert.Equal(new float[] { 3.1f, 3.2f, 3.3f, 3.4f, 3.5f }, merged.GridCTFDefocus.Values);
-        var reliability = Assert.Single(merged.CTFFitReliability);
-        Assert.Equal([0.1f, 0.3f], reliability.Agreement);
-        Assert.Equal(12, reliability.IndependentPatches);
         Assert.Equal(5, merged.TiltCTFQuality.Count);
         Assert.Equal(new float2(0.2f, 0.4f), merged.TiltCTFQuality[3][1]);
     }
@@ -323,8 +320,7 @@ public sealed class MissAlignmentTests : IDisposable
             UseTilt = [true, true, true, true, false],
             ImageDimensionsPhysical = new float2(4096, 4096),
             VolumeDimensionsPhysical = new float3(1, 1, 1),
-            GridCTFDefocus = new CubicGrid(new int3(1, 1, 5), [3.1f, 3.2f, 3.3f, 3.4f, 3.5f]),
-            CTFFitReliability = [new CtfFitReliability.Curve([0.01, 0.02], [0.1f, 0.3f], [0.9f, 0.7f], 12)]
+            GridCTFDefocus = new CubicGrid(new int3(1, 1, 5), [3.1f, 3.2f, 3.3f, 3.4f, 3.5f])
         };
         for (int t = 0; t < Angles.Length; t++)
             series.TiltCTFQuality.Add([new float2(0.1f, 0.5f), new float2(0.2f, 0.1f * (t + 1))]);
