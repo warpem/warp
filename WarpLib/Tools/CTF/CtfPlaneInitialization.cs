@@ -8,7 +8,7 @@ namespace Warp.Tools;
 
 /// <summary>Global specimen-plane initialization from spatial CTF ring shifts.
 /// Each plane profiles over an independent defocus and phase for every tilt before
-/// low-frequency joint refinement. Thickness is released only after this stage.</summary>
+/// joint refinement. Thickness is released only after this stage.</summary>
 internal static class CtfPlaneInitialization
 {
     sealed record Patch(CtfSpectrumFit Spectrum, CtfFitGeometry Geometry);
@@ -20,8 +20,9 @@ internal static class CtfPlaneInitialization
     {
         var groups = Enumerable.Range(0,records.Length).GroupBy(i => records[i].Group).Select(g => g.ToArray()).ToArray();
         var patches = new List<Patch>(); var starts = new int[groups.Length+1];
-        // Ring positions constrain inclination without relying on high-frequency envelope attenuation.
-        double maximumQ2 = Math.Min(Math.Max(.01,2*records[0].Spectrum.Samples.Min(s => s.Q2)),records[0].Spectrum.Samples.Max(s => s.Q2));
+        // The whole fitting band locates defocus. A band holding only a few Thon rings (30–10 Å holds two at 1 µm) lets
+        // the smooth background and envelope splines follow them, and low defocus then loses to spurious faster rings.
+        double maximumQ2 = records[0].Spectrum.Samples.Max(s => s.Q2);
         for(int group=0;group<groups.Length;group++)
         {
             starts[group]=patches.Count;var ids=groups[group];int count=Math.Min(9,ids.Length);
@@ -35,31 +36,30 @@ internal static class CtfPlaneInitialization
                 int id=next;selected.Add(id);
                 if(j+1<count)next=ids.Where(i=>!selected.Contains(i)).OrderByDescending(i=>selected.Min(k=>
                     Math.Pow(geometry[i].X-geometry[k].X,2)+Math.Pow(geometry[i].Y-geometry[k].Y,2))).First();
-                var source=records[id].Spectrum;
-                var samples=source.Samples.Where(s => s.Q2<=maximumQ2).ToArray();
-                if(samples.Length<16) throw new ArgumentException("Inclination fitting requires at least 16 spectrum samples at 10 Å or lower frequency. Extend the low-frequency fitting range.");
-                patches.Add(new(new CtfSpectrumFit(samples,source.VoltageKV,source.CsMM,source.Amplitude),geometry[id]));
+                patches.Add(new(records[id].Spectrum,geometry[id]));
             }
         }
         starts[^1]=patches.Count;
-        var radial=patches.Select(p =>
-        {
-            double qmax=Math.Sqrt(maximumQ2);
-            var samples=p.Spectrum.Samples.GroupBy(s => (int)(Math.Sqrt(s.Q2)/qmax*256)).Select(g =>
-            {
-                double n=g.Sum(s=>s.Count);
-                return new CtfSpectrumFit.Sample(g.Sum(s=>s.Q2*s.Count)/n,g.Sum(s=>s.Q4*s.Count)/n,0,0,g.Sum(s=>s.Power*s.Count)/n,n);
-            }).OrderBy(s=>s.Q2).ToArray();
-            var source=p.Spectrum;return new CtfSpectrumFit(samples,source.VoltageKV,source.CsMM,source.Amplitude);
-        }).ToArray();
         double zmin=(double)options.ZMin,zmax=(double)options.ZMax;
-        double k=Math.PI*CtfSpectrumFit.Wavelength((double)options.Voltage)*1e4;
+        double lambda=CtfSpectrumFit.Wavelength((double)options.Voltage),k=Math.PI*lambda*1e4;
         double step=Math.Min(.02,Math.PI/(8*k*maximumQ2));
         int centralSteps=Math.Max(1,(int)Math.Ceiling((zmax-zmin)/step));step=(zmax-zmin)/centralSteps;
         // Cover all local defoci allowed by the geometric incidence limit, including overfocus.
         double margin=patches.Max(p => Math.Sqrt(p.Geometry.X*p.Geometry.X+p.Geometry.Y*p.Geometry.Y))*CtfFitGeometry.MaximumSlope;
         int extra=(int)Math.Ceiling(margin/step)+2, nz=centralSteps+2*extra+1;
         int phases=options.DoPhase?12:1;double tableMin=zmin-extra*step;
+        // Radial bins sample the ring period about four times at the band edge, at the deepest local defocus searched.
+        double qmax=Math.Sqrt(maximumQ2),deepest=tableMin+(nz-1)*step;
+        int radialBins=Math.Max(256,(int)Math.Ceiling(8*lambda*1e4*deepest*maximumQ2));
+        var radial=patches.Select(p =>
+        {
+            var samples=p.Spectrum.Samples.GroupBy(s => (int)(Math.Sqrt(s.Q2)/qmax*radialBins)).Select(g =>
+            {
+                double n=g.Sum(s=>s.Count);
+                return new CtfSpectrumFit.Sample(g.Sum(s=>s.Q2*s.Count)/n,g.Sum(s=>s.Q4*s.Count)/n,0,0,g.Sum(s=>s.Power*s.Count)/n,n);
+            }).OrderBy(s=>s.Q2).ToArray();
+            var source=p.Spectrum;return new CtfSpectrumFit(samples,source.VoltageKV,source.CsMM,source.Amplitude);
+        }).ToArray();
         var trials=new double[checked(nz*phases*2)];
         for(int z=0;z<nz;z++)for(int phase=0;phase<phases;phase++)
         { int j=z*phases+phase;trials[2*j]=tableMin+z*step;trials[2*j+1]=phase*Math.PI/phases; }

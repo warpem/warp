@@ -120,6 +120,56 @@ public class CtfInclinationTests
         }
     }
 
+    // A 30–4 Å band with faint Thon rings (20% of the background) and a narrow structural reflection, such as a protein
+    // lattice's, three times as strong at the band's low edge, where a CTF of about 2.2 µm has its first maximum.
+    static CtfSpectrumFit LatticeSpectrum(double[] pose,int seed)
+    {
+        var rng=new Random(seed);var samples=new List<CtfSpectrumFit.Sample>();
+        double lambda=CtfSpectrumFit.Wavelength(300),kd=Math.PI*lambda*1e4,kc=-.5*Math.PI*2.7e7*Math.Pow(lambda,3);
+        const double contrast=.2,reflection=1/30.0,width=.0012;
+        static double Background(double q)=>1+2*Math.Exp(-q/.05);
+        static double Envelope(double q)=>Math.Exp(-37.5*q*q);
+        for(int r=21;r<=160;r++)for(int sector=0;sector<8;sector++)
+        {
+            double q=r/640.0,q2=q*q,angle=(sector+.29)*Math.PI/8,ax=q2*Math.Cos(2*angle),ay=q2*Math.Sin(2*angle);
+            double gamma=kd*(q2*pose[0]+ax*pose[1]+ay*pose[2])+kc*q2*q2+Math.Asin(.07)+pose[3];
+            double model=CtfSlabModel.Power(gamma,kd*q2,pose[4],pose[5],pose[6]);
+            double power=Background(q)*(1+contrast*Envelope(q)*model)+
+                3*contrast*Background(reflection)*Envelope(reflection)*Math.Exp(-.5*Math.Pow((q-reflection)/width,2));
+            power*=1+.03*Math.Sqrt(-2*Math.Log(Math.Max(1e-12,rng.NextDouble())))*Math.Cos(2*Math.PI*rng.NextDouble());
+            samples.Add(new(q2,q2*q2,ax,ay,Math.Max(.01,power),300));
+        }
+        return new(samples.ToArray(),300,2.7,.07);
+    }
+    [CtfCudaFact]
+    public void LowDefocusIsNotDrawnToALatticeReflectionAtTheBandEdge()
+    {
+        lock(GPU.Sync)
+        {
+            GPU.SetDevice(0);
+            double[] angles={-45,-30,-15,0,15,30,45};
+            int tilts=angles.Length,plane=tilts+3;
+            var truth=new double[tilts+6];
+            for(int t=0;t<tilts;t++)truth[t]=.8+.05*Math.Sin(angles[t]*Math.PI/180);
+            truth[tilts]=.02;truth[tilts+1]=-.01;
+            truth[plane]=.04;truth[plane+1]=-.03;
+            var records=new List<CtfPowerSpectrum.Observation>();var geometry=new List<CtfFitGeometry>();
+            for(int t=0;t<tilts;t++)for(int j=0;j<9;j++)
+            {
+                var weights=new double[tilts];weights[t]=1;
+                var g=new CtfFitGeometry(weights,new[]{1.0},(j%3-1)*.1,(j/3-1)*.1,Matrix3.Euler(0,(float)(angles[t]*Math.PI/180),0),.08);
+                var pose=new double[7];g.WritePose(truth,pose,0);
+                records.Add(new(LatticeSpectrum(pose,1+500*t+j),new float3(.5f),t));geometry.Add(g);
+            }
+            // The tilt-series fit starts every tilt in the middle of the defocus range.
+            var initial=new double[truth.Length];Array.Fill(initial,2.75,0,tilts);
+            var options=new ProcessingOptionsMovieCTF{Voltage=300,Cs=2.7M,Amplitude=.07M,ZMin=.5M,ZMax=5,DoPhase=false};
+            var fit=CtfFitEngine.Refine(records.ToArray(),geometry.ToArray(),initial,options);
+            output.WriteLine("Defocus: "+string.Join(" ",fit.Parameters.Take(tilts).Select(v=>v.ToString("F3")).ToArray()));
+            for(int t=0;t<tilts;t++)Assert.InRange(Math.Abs(fit.Parameters[t]-truth[t]),0,.01);
+        }
+    }
+
     [CtfCudaFact]
     public void DenseMovieGridKeepsLocalDefocusWithFewerPatchesThanNodes()
     {
