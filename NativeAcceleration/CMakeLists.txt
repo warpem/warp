@@ -10,6 +10,7 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${PROJECT_SOURCE_DIR}/cmake)
 
 
 FIND_PACKAGE(Threads REQUIRED)
+FIND_PACKAGE(OpenMP REQUIRED COMPONENTS CXX)
 FIND_PACKAGE(FFTW COMPONENTS FLOAT_THREADS_LIB REQUIRED)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
@@ -55,6 +56,15 @@ SET(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS};-std=c++11")
 SET(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS};-Wno-deprecated-gpu-targets")
 #SET(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS};--ptxas-options=-v")
 
+# OpenMP for liblion/backprojector.cpp alone: BackProjector::symmetrise and applyHelicalSymmetry carry
+# "#pragma omp parallel for" and run on one core without it. The file is linked last, because it also
+# instantiates templates from headers that carry OpenMP pragmas (MultidimArray::resize, CenterFFT), and
+# the linker keeps the first copy of a template it sees: the copies of the files compiled without
+# OpenMP, so that every other OpenMP pragma of the library stays off.
+list(FILTER SOURCES EXCLUDE REGEX "/liblion/backprojector\\.cpp$")
+list(APPEND SOURCES ${PROJECT_SOURCE_DIR}/liblion/backprojector.cpp)
+set_source_files_properties(liblion/backprojector.cpp PROPERTIES COMPILE_FLAGS "${OpenMP_CXX_FLAGS}")
+
 ADD_LIBRARY(NativeAcceleration SHARED ${SOURCES})
 
 set_target_properties(NativeAcceleration PROPERTIES CUDA_RUNTIME_LIBRARY Shared)
@@ -62,4 +72,4 @@ set_target_properties(NativeAcceleration PROPERTIES CUDA_RUNTIME_LIBRARY Shared)
 # libcudart.so is intentionally listed explicitly so the linker records a direct SONAME
 # dependency rather than relying on libcufft.so's transitive pull, which guarantees the
 # dynamic linker loads exactly one libcudart.so instance regardless of link order.
-TARGET_LINK_LIBRARIES(NativeAcceleration ${FFTW_LIBRARIES} libtiff.so libcudart.so libcufft.so libcublas.so libcurand.so ${CMAKE_THREAD_LIBS_INIT})
+TARGET_LINK_LIBRARIES(NativeAcceleration ${FFTW_LIBRARIES} libtiff.so libcudart.so libcufft.so libcublas.so libcurand.so ${OpenMP_CXX_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT})
