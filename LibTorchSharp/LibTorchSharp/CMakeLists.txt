@@ -33,7 +33,8 @@ target_link_libraries(LibTorchSharp ${TORCH_LIBRARIES})
 #message(STATUS "TORCH_LIBRARIES: ${TORCH_LIBRARIES}")
 #message(STATUS "CUDAToolkit_LIBRARY_DIR: ${CUDAToolkit_LIBRARY_DIR}")
 
-set_property(TARGET LibTorchSharp PROPERTY CXX_STANDARD 14)
+# libtorch's headers require C++20.
+set_property(TARGET LibTorchSharp PROPERTY CXX_STANDARD 20)
 
 if(APPLE)
     set_target_properties(LibTorchSharp PROPERTIES INSTALL_RPATH "@loader_path;@executable_path;")
