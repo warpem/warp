@@ -300,7 +300,7 @@ Tensor THSTensor_ceil_(const Tensor tensor)
 
 Tensor THSTensor_cholesky(const Tensor tensor, const bool upper)
 {
-    CATCH_TENSOR(tensor->cholesky(upper));
+    CATCH_TENSOR(torch::linalg_cholesky(*tensor, upper));
 }
 
 Tensor THSTensor_cholesky_inverse(const Tensor tensor, const bool upper)
