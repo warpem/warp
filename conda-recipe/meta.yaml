@@ -1,3 +1,7 @@
+# LibTorchSharp links against libtorch's C++ ABI, which changes between minor versions,
+# so the package builds and runs with exactly this one.
+{% set pytorch_minor = "2.14" %}
+
 channels:
   - nvidia/label/cuda-12.9.0
   - conda-forge
@@ -21,7 +25,7 @@ requirements:
     - python=3.11.9
     - libtiff
     - fontconfig
-    - pytorch=*=cuda129*
+    - pytorch {{ pytorch_minor }}.* cuda129*
     - fftw
     - sysroot_{{ target_platform }} 2.28
     # gcc 14: new enough for libtorch's C++20 headers, and the newest nvcc 12.9 accepts.
@@ -43,7 +47,7 @@ requirements:
     - python=3.11.9
     - libtiff
     - fontconfig
-    - pytorch=*=cuda129*
+    - pytorch {{ pytorch_minor }}.* cuda129*
     - fftw
     - cxx-compiler=1.11
     - dotnet=10.0
