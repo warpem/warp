@@ -1,0 +1,34 @@
+# Built by scripts/build-warplib-wheel.sh, which stages this folder together with
+# the repository LICENSE, the compiled assemblies (warplib_cpu/lib/) and
+# warplib_cpu/_version.py. Building this folder directly is not supported.
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "warplib-cpu"
+dynamic = ["version"]
+description = "Warp's managed WarpLib assemblies for .NET applications, without native code"
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*"]
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: C#",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+
+[project.urls]
+Homepage = "https://warpem.com"
+Source = "https://github.com/warpem/warp"
+
+[tool.hatch.version]
+path = "warplib_cpu/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["warplib_cpu"]
+# Assemblies are build outputs; list them explicitly so no ignore file can drop them.
+artifacts = ["warplib_cpu/lib/*.dll"]

@@ -144,3 +144,63 @@ jobs:
 
       - name: Release the source on GitHub
         uses: softprops/action-gh-release@v2
+
+  warplib-wheel:
+    name: Build warplib-cpu wheel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The wheel version comes from git describe on v* tags.
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build and check wheel
+        run: |
+          wheel="$(scripts/build-warplib-wheel.sh dist)"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$wheel" == *+* ]]; then
+            echo "::error::A tag build produced a local version: $wheel"
+            exit 1
+          fi
+          unzip -l "$wheel"
+          uvx twine check --strict "$wheel"
+
+      - name: Save wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: warplib-cpu-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-warplib-wheel:
+    name: Publish warplib-cpu to PyPI
+    needs: warplib-wheel
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/warplib-cpu
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download tested wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: warplib-cpu-wheel
+          path: dist
+
+      - name: Publish with trusted publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
